@@ -85,6 +85,8 @@ Cognito email/Google login starts and Cognito/legacy Google registration starts 
 
 No replacement success event is invented. Hosted login completion remains uninstrumented until a verified server session can establish completion; account creation also needs a trustworthy new-account signal, not the route/button chosen by an existing user. Interrupted, failed or abandoned hosted flows must not count as completed login/signup. Historical GA4 cohorts covering the old behavior need qualification; this patch does not rewrite collected data or establish production deployment.
 
+The existing Playwright suite automatically runs this same harness through `tests/e2e/auth-funnel-contract.spec.ts`. No CI workflow changes or duplicated test cases are required. It runs offline without a browser fixture; the repository Playwright configuration still starts the local preview server.
+
 Focused offline regression command (after installing frontend dependencies):
 ```bash
 node --test frontend/src/components/auth/authFunnel.test.cjs
