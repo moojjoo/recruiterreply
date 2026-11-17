@@ -51,7 +51,6 @@ export const RegisterForm: React.FC = () => {
     setLoading(true);
     try {
       const response = await authService.cognitoLoginStart();
-      trackProductEvent("sign_up", { method: "cognito" });
       window.location.href = response.data.authorizationUrl;
     } catch {
       showToast("Registration is currently unavailable.", "error");
@@ -63,7 +62,6 @@ export const RegisterForm: React.FC = () => {
     setLoading(true);
     try {
       const response = await authService.cognitoLoginStart("Google");
-      trackProductEvent("sign_up", { method: "google" });
       window.location.href = response.data.authorizationUrl;
     } catch {
       showToast("Google registration is currently unavailable.", "error");
@@ -75,7 +73,6 @@ export const RegisterForm: React.FC = () => {
     setLoading(true);
     try {
       const response = await authService.googleLoginStart();
-      trackProductEvent("sign_up", { method: "google" });
       window.location.href = response.data.redirectUrl;
     } catch {
       showToast("Google registration is currently unavailable.", "error");

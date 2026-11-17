@@ -22,7 +22,7 @@
 
 Never send user-entered text, resume content, recruiter messages, emails, account identifiers, tokens, URLs with sensitive query strings, Stripe identifiers or generated replies to GA4.
 
-The typed adapter accepts only the parameters shown above. `sign_up`, password/Google `login`, and the three AI events fire after successful application responses. `begin_checkout` fires only after the backend creates a Stripe Checkout session. `feature_error` uses only bounded error codes, and `subscription_cancelled` uses only a bounded plan tier after a server-confirmed transition. `pricing_viewed` and sanitized `page_view` events are emitted from the React router. Query strings, fragments, user input, identifiers and payment data are not accepted by the API.
+The typed adapter accepts only the parameters shown above. Password `sign_up` and `login`, legacy Google callback `login`, and the three AI events fire after successful application responses. Hosted Cognito/Google authorization-start handlers do not emit completion events: obtaining an authorization URL is not a completed login or account creation. `begin_checkout` fires only after the backend creates a Stripe Checkout session. `feature_error` uses only bounded error codes, and `subscription_cancelled` uses only a bounded plan tier after a server-confirmed transition. `pricing_viewed` and sanitized `page_view` events are emitted from the React router. Query strings, fragments, user input, identifiers and payment data are not accepted by the API.
 
 `frontend/index.html` configures GA4 with `send_page_view: false`; the router is the sole page-view source. Consecutive duplicate paths are suppressed while a later return to a route remains countable. All events fail closed unless the page is `https://recruiterreply.com` and version-1 analytics consent is affirmative. Dev/Test cannot override that gate.
 
@@ -78,3 +78,16 @@ A future server-side paid conversion implementation requires:
 - `BillingService` now handles signed `invoice.paid` webhooks and uses parameterized `INSERT ... ON CONFLICT (stripe_invoice_id) DO NOTHING` to persist positive paid subscription invoices only. No GA4 purchase event is emitted.
 - Unit tests cover paid, zero-dollar, unpaid and non-subscription eligibility. **Still required before ready-for-review:** compile/CI validation against the pinned Stripe.NET invoice model, integration tests against PostgreSQL for sequential and concurrent duplicate signed webhook deliveries, Stripe test-mode webhook validation, and migration preflight/recovery review.
 - For the Stripe webhook endpoint to receive these events, subscribe it to `invoice.paid` in the Stripe dashboard for each approved environment. Do not configure production until production approval.
+
+## Auth funnel correctness follow-up (#516)
+
+Cognito email/Google login starts and Cognito/legacy Google registration starts previously emitted `login` or `sign_up` before leaving for the identity provider. This counted successful authorization-URL creation, not completed authentication. The narrow correction removes those five premature calls while preserving requests, provider selection, redirects, errors, password-success events, and the existing legacy Google callback event.
+
+No replacement success event is invented. Hosted login completion remains uninstrumented until a verified server session can establish completion; account creation also needs a trustworthy new-account signal, not the route/button chosen by an existing user. Interrupted, failed or abandoned hosted flows must not count as completed login/signup. Historical GA4 cohorts covering the old behavior need qualification; this patch does not rewrite collected data or establish production deployment.
+
+Focused offline regression command (after installing frontend dependencies):
+```bash
+node --test frontend/src/components/auth/authFunnel.test.cjs
+```
+
+The handler harness transpiles the actual two components and invokes handlers with mocked hooks/services. It verifies hosted redirects/provider selection, failed starts, legacy Google starts and preserved password-success telemetry. It does not replace a full browser/authentication acceptance run or production GA4 verification. No GA4 collection, payment, runtime setting or authentication protocol change is needed.
