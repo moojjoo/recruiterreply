@@ -113,28 +113,57 @@ jobs:
             echo "::error::Dev app pool plan failed."
             exit 1
           fi
-          fields="$(terraform show -json "$plan_file" | jq -er --arg target "$target" '
+          summary="$(terraform show -json "$plan_file" | jq -ecr --arg target "$target" '
+            def changed_paths($before; $after):
+              ((($before | keys) + ($after | keys)) | unique
+               | map(. as $k | select($before[$k] != $after[$k])));
+            def nested_paths($before; $after; $block):
+              changed_paths(($before[$block][0] // {}); ($after[$block][0] // {}))
+                | map($block + "." + .);
+            (.output_changes // {} | to_entries
+              | map(select(.value.actions != ["no-op"])
+                    | if (.key | test("^[A-Za-z0-9_-]+$"))
+                         and (.value.actions == ["create"] or .value.actions == ["update"] or .value.actions == ["delete"])
+                      then "\(.key) (\(.value.actions[0]))"
+                      else error("Unexpected root output metadata") end)) as $outputs
+            | if ($outputs | length) > 0 then {settings: [], outputs: $outputs} else
             [.resource_changes[]? | select(.change.actions != ["no-op"])] as $changes
             | if (($changes | length) != 1) then error("Unexpected change count") else $changes[0] end
             | if .address != $target or .change.actions != ["update"] then error("Not an in-place Dev pool update") else .change end
-            | .before as $b | .after as $a
-            | ((($b | keys) + ($a | keys)) | unique | map(. as $k | select($b[$k] != $a[$k]))) as $fields
+            | .before as $b | .after as $a | ($a.password_policy[0] // {}) as $p
+            | changed_paths($b; $a) as $fields
             | if $b.name != "recruiterreply-dev-application" or $b.id == null or $b.id == "" or $a.id != $b.id
                  or ([.after_unknown | .. | booleans | select(.)] | length) != 0
                  or ($fields | length) == 0
                  or ($fields - ["auto_verified_attributes", "email_configuration", "password_policy"] | length) != 0
                  or $a.auto_verified_attributes != ["email"]
+                 or ($a.email_configuration | length) != 1
                  or $a.email_configuration[0].email_sending_account != "DEVELOPER"
                  or $a.email_configuration[0].source_arn != "arn:aws:ses:us-east-1:178522450316:identity/recruiterreply.com"
                  or $a.email_configuration[0].from_email_address != "no-reply@recruiterreply.com"
-                 or $a.password_policy[0].minimum_length != 14
-              then error("Unexpected Dev Cognito plan values") else $fields | join(", ") end
+                 or ($a.password_policy | length) != 1
+                 or $p.minimum_length != 14
+                 or $p.require_lowercase != true or $p.require_numbers != true
+                 or $p.require_symbols != true or $p.require_uppercase != true
+                 or $p.temporary_password_validity_days != 2
+              then error("Unexpected Dev Cognito plan values")
+              else {settings: (($fields - ["email_configuration", "password_policy"])
+                    + nested_paths($b; $a; "email_configuration")
+                    + nested_paths($b; $a; "password_policy")), outputs: []} end end
           ')"
+          settings="$(jq -er '.settings | join(", ")' <<< "$summary")"
+          outputs="$(jq -er '.outputs | join(", ")' <<< "$summary")"
+          if [ -n "$outputs" ]; then
+            echo "- Unexpected root output changes: $outputs" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Root output changes require separate review. Do not apply this plan."
+            exit 1
+          fi
           {
             echo "### Verified one in-place Dev app pool update"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Fields: $fields"
-            echo "- Desired settings: email auto-verification, verified SES domain sender, 14-character password minimum"
+            echo "- Changed settings: $settings"
+            echo "- Root output changes: none"
+            echo "- Password policy matches the full configuration declared in Terraform."
             echo "- No apply. No raw plan or state published."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary audit material
