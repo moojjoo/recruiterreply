@@ -58,13 +58,21 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-https://dannellysolutions.com.
-All complaints will be reviewed and investigated promptly and fairly.
+Report abusive, harassing, or otherwise unacceptable behavior privately to
+[robert.dannelly@dannellysolutions.com](mailto:robert.dannelly@dannellysolutions.com)
+with the subject **RecruiterReply Code of Conduct report**. If possible, include
+links to the relevant GitHub activity, when it happened, and what occurred.
+Please do not post reports in public issues, pull requests, or discussions.
 
-All community leaders are obligated to respect the privacy and security of the
-reporter of any incident.
+Reports will be reviewed promptly and fairly. Maintainers will limit sharing
+of identifying information to what is necessary to address the report, protect
+those involved, or comply with legal obligations. Retaliation against anyone
+who reports a concern in good faith is not acceptable.
+
+If you prefer not to report to the maintainers, or your concern involves a
+maintainer, you can also [report abuse directly to GitHub](https://support.github.com/contact/report-abuse).
+For product security vulnerabilities instead of conduct concerns, see
+[SECURITY.md](SECURITY.md).
 
 ## Enforcement Guidelines
 
