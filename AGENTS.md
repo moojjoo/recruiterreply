@@ -81,6 +81,12 @@ See [docs/BACKEND_ARCHITECTURE.md](docs/BACKEND_ARCHITECTURE.md) and [docs/FRONT
 - **Props**: Define interfaces/types for all component props
 - **Styling**: Use Tailwind CSS utility classes (custom CSS in index.css only if necessary)
 
+### Accessibility (required for user-facing changes)
+
+- Meet [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/) on new or changed user-facing pages, states, and complete workflows.
+- Before marking a PR ready, run applicable automated and manual accessibility checks and record the results and any unverified criteria using the [accessibility review checklist](docs/DEVELOPMENT_WORKFLOW.md#accessibility-review-wcag-22-aa). Fix known failures in the changed flow before release. An automated pass alone is not proof of conformance.
+- For changes with no user-facing impact, note why accessibility review is not applicable.
+
 ## ⚙️ Configuration & Secrets
 
 ### Backend Configuration
