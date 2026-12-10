@@ -2,7 +2,7 @@
 
 **Status: environment-aware post-health-check preview; deletion requires a manual workflow dispatch with an approved plan digest.**
 
-The EC2 root disk reached 90% utilization with roughly 195 historical backend images. A manual cleanup restored approximately 21 GB free space. The policy retains the latest 10 successful Dev SHAs, 5 Test SHAs, and 4 Prod SHAs. Shared SHAs count once locally, and **all images referenced by any Docker container** (running or stopped) remain protected even when they are outside that history.
+The EC2 root disk reached 90% utilization with roughly 195 historical backend images. A manual cleanup restored approximately 21 GB free space. The EC2 policy keeps local backend images for a rolling **14 days from image creation**. It also protects up to three recent successful release SHAs per environment (including the in-flight release when supplied), any image referenced by a running or stopped container, and operator-named tags. Images of unknown age are kept. Shared SHAs count once locally. Old SHA-tagged images outside those protections are only cleanup candidates, not automatically deleted. The history lookup still reads up to 10 Dev, 5 Test and 4 Production SHAs for compatibility; ECR retention is unchanged.
 
 ## Review commands on EC2
 
@@ -15,7 +15,7 @@ sudo docker system df
 
 Preview is the default; the script does not delete images without `--apply`. Use the manually dispatched **EC2 Backend Image Retention** workflow to obtain a fresh preview. Apply requires both the exact confirmation phrase and the preview's 64-character `plan_digest`. The script refuses deletion if the current protected/candidate set no longer matches that approved digest.
 
-The reusable Dev/Test/Prod promotion workflow resolves successful GitHub deployment histories, adds the in-flight immutable SHA, installs the reviewed script, and waits for the environment backend `/health` endpoint before releasing the deployment side of `/tmp/recruiterreply-docker-deploy.lock`. A separate SSM command then runs the 10/5/4 preview under that same host lock. Keeping the preview in its own command prevents earlier deployment output from consuming SSM's bounded output capture, so Actions logs reliably contain candidate/protected counts, the plan digest, root filesystem metrics, `docker system df`, and a JSON `SUMMARY`. The workflow fails if that preview summary is absent. The manual EC2 deployment helper uses the same lock. The previous broad `docker image prune -f` step remains removed.
+The reusable Dev/Test/Prod promotion workflow resolves successful GitHub deployment histories, adds the in-flight immutable SHA, installs the reviewed script, and waits for the environment backend `/health` endpoint before releasing the deployment side of `/tmp/recruiterreply-docker-deploy.lock`. A separate SSM command then runs the local retention preview under that same host lock. Keeping the preview in its own command prevents earlier deployment output from consuming SSM's bounded output capture, so Actions logs reliably contain candidate/protected counts, the plan digest, root filesystem metrics, `docker system df`, and a JSON `SUMMARY`. The workflow fails if that preview summary is absent. The manual EC2 deployment helper uses the same lock. The previous broad `docker image prune -f` step remains removed.
 
 ## Safety invariants
 
