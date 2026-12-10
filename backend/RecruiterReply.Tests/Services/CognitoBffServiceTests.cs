@@ -171,6 +171,48 @@ public sealed class CognitoBffServiceTests
     }
 
     [Fact]
+    public async Task GoogleLinkCallbackUsesExistingConfidentialExchangeAndBoundPkce()
+    {
+        HttpMethod? method = null;
+        Uri? destination = null;
+        string? requestBody = null;
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(candidate => candidate.CreateClient(It.IsAny<string>())).Returns(new HttpClient(
+            new DelegateHandler(request =>
+            {
+                method = request.Method;
+                destination = request.RequestUri;
+                requestBody = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+                return new(HttpStatusCode.BadRequest);
+            })));
+        var options = ApprovedNativeOptions();
+        const string fixtureSecret = "synthetic-secret-not-a-credential";
+        options.Value.ClientSecret = fixtureSecret;
+        var sut = CreateService(options, factory.Object);
+        var start = new DefaultHttpContext();
+        var authorize = new Uri(sut.BeginLogin(start, "Google", Guid.NewGuid()));
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorize.Query);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sut.CompleteLoginAsync(
+            CallbackWithStateCookie(start), "synthetic-code", query["state"].ToString()));
+
+        Assert.Equal(HttpMethod.Post, method);
+        Assert.Equal("https://example.auth.us-east-1.amazoncognito.com/oauth2/token", destination?.ToString());
+        Assert.DoesNotContain(fixtureSecret, authorize.ToString());
+        var fields = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("?" + requestBody);
+        Assert.Equal("authorization_code", fields["grant_type"]);
+        Assert.Equal(options.Value.ClientId, fields["client_id"]);
+        Assert.Equal(fixtureSecret, fields["client_secret"]);
+        Assert.Equal(options.Value.RedirectUri, fields["redirect_uri"]);
+        Assert.Equal("synthetic-code", fields["code"]);
+        var challenge = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.ASCII.GetBytes(fields["code_verifier"].ToString())))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.Equal(query["code_challenge"].ToString(), challenge);
+        factory.Verify(candidate => candidate.CreateClient(It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
     public async Task NativeCallback_ConfigDriftFailsBeforeHttpClientOrSecretExchange()
     {
         var factory = new Mock<IHttpClientFactory>();

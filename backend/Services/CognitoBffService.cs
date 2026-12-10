@@ -134,20 +134,7 @@ public sealed class CognitoBffService : ICognitoBffService
 
         // Endpoint and same-pool ownership are validated before the request body
         // materializes the client secret or an HTTP client is created.
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/oauth2/token")
-        {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "authorization_code", ["client_id"] = _options.ClientId,
-                ["client_secret"] = _options.ClientSecret, ["code"] = code,
-                ["redirect_uri"] = _options.RedirectUri, ["code_verifier"] = saved.Verifier
-            })
-        };
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        var response = await _httpClientFactory.CreateClient().SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Cognito token exchange failed.");
-        var token = await response.Content.ReadFromJsonAsync<CognitoTokenResponse>(cancellationToken: cancellationToken)
-            ?? throw new InvalidOperationException("Cognito token response was empty.");
+        var token = await ExchangeAuthorizationCodeAsync(endpoint, code, saved.Verifier, cancellationToken);
         var identity = await ValidateIdentityAsync(token.IdToken, saved.Nonce, cancellationToken);
         if (saved.EndpointKind == OAuthEndpointKind.Native
             && (identity.AuthenticatedAt is null || saved.StartedAt is null
@@ -160,6 +147,25 @@ public sealed class CognitoBffService : ICognitoBffService
             throw new SecurityTokenValidationException("Cognito access token has no usable API scope.");
         return new CognitoTokenSet(token.AccessToken, token.RefreshToken, scopes, identity, saved.LinkUserId,
             saved.ReplaceExistingIdentity);
+    }
+
+    private async Task<CognitoTokenResponse> ExchangeAuthorizationCodeAsync(string endpoint, string code,
+        string verifier, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/oauth2/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["client_id"] = _options.ClientId,
+                ["client_secret"] = _options.ClientSecret, ["code"] = code,
+                ["redirect_uri"] = _options.RedirectUri, ["code_verifier"] = verifier
+            })
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await _httpClientFactory.CreateClient().SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Cognito token exchange failed.");
+        return await response.Content.ReadFromJsonAsync<CognitoTokenResponse>(cancellationToken: cancellationToken)
+            ?? throw new InvalidOperationException("Cognito token response was empty.");
     }
 
     internal async Task<CognitoIdentity> ValidateIdentityAsync(string idToken, string nonce, CancellationToken cancellationToken)
