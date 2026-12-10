@@ -148,6 +148,10 @@ Read [docs/DEVELOPMENT_WORKFLOW.md](docs/DEVELOPMENT_WORKFLOW.md), [docs/RELEASE
 - Use AWS Secrets Manager and environment-scoped configuration for deployed services.
 - Do not change working GitHub Actions, Terraform, or deployment settings without an approved issue and review.
 
+## Release notes
+
+See the [changelog](CHANGELOG.md) for user-facing changes and [GitHub Releases](https://github.com/moojjoo/recruiterreply/releases) for published Production versions. Dev builds use commit IDs, not public version tags.
+
 ## More documentation
 
 - [Current architecture](docs/CURRENT_ARCHITECTURE.md)

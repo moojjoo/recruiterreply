@@ -12,6 +12,14 @@ The Dev build records a versioned aggregate release manifest containing the sour
 
 Dev completion is automated from the verified merged SHA, required checks, deployment, and smoke evidence. Test and Prod remain separate, explicit environment promotions and retain their GitHub environment approval gates.
 
+## Changelog and public versions
+
+- For each PR, update the root [changelog](../CHANGELOG.md) under **Unreleased** for a user-visible change, or supply a specific `Changelog: N/A — reason` line in the PR description for internal-only work. The PR verify job reads the current description; if only the description changed after a failure, rerun the failed PR check. Reviewers verify the N/A reason and entry quality. The policy automatically exempts Dependabot PRs that only update recognized npm/NuGet manifests or lockfiles.
+- Dev and Test builds remain identified by the commit and artifact digests. Merging a PR, deploying to Dev, or creating a tag is not authorization to deploy to Production.
+- Use `vMAJOR.MINOR.PATCH` for public releases: major for breaking public contracts, minor for backward-compatible features, patch for fixes. Consider `v1.0.0` only for a verified Production baseline, with successful sign-in and checkout evidence. Perform checkout validation without changing live payment settings.
+- After Production deployment and acceptance, match the deployed commit, frontend and backend digests, and smoke results to the release manifest. Draft a GitHub Release for that exact commit (never whatever happens to be at the tip of `main`). Use GitHub-generated notes as a starting point, cross-check against the changelog, and link the non-sensitive deployment evidence. Publish only after review; exclude internal or sensitive detail. Never move an existing public release tag.
+- At release preparation, move the intended entries from Unreleased to a dated version and leave a fresh Unreleased heading. Preparing notes does not publish a release or assert a deployment succeeded.
+
 ## Safety limitations / follow-up work
 - GitHub Actions artifacts currently have 90-day retention. A permanent immutable manifest and artifact store is required before treating long-term rollback and promotion as guaranteed.
 - ECR image tags are mutable unless repository tag immutability is configured. For true immutable promotion, deploy the verified digest (not a mutable SHA tag), or enforce tag immutability.
