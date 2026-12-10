@@ -9,6 +9,10 @@ on:
       sha:
         required: true
         type: string
+      verify_dev_browser:
+        required: false
+        default: false
+        type: boolean
       migration_authorization:
         required: false
         type: string
@@ -39,6 +43,10 @@ on:
       robots_txt:
         required: true
         type: string
+    outputs:
+      authenticated_browser:
+        description: Explicit success from the Dev-only authenticated browser check
+        value: ${{ jobs.dev-browser-smoke.outputs.result }}
 permissions:
   # The deployment must explicitly dispatch the matching authenticated suite;
   # deployment_status is not emitted reliably for reusable workflow promotions.
@@ -1060,3 +1068,61 @@ jobs:
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/playwright-authenticated.yml/dispatches" \
             --data "$(jq -cn --arg environment "$ENVIRONMENT" --arg deployed_sha "$DEPLOYED_SHA" --arg backend_digest "$BACKEND_DIGEST" --arg test_revision "$DEPLOYED_SHA" '{ref:"main",inputs:{environment:$environment,deployed_sha:$deployed_sha,backend_digest:$backend_digest,test_revision:$test_revision}}')"
           echo "Dispatched authenticated Playwright validation for $ENVIRONMENT."
+
+
+  dev-browser-smoke:
+    # Run after deployment in the already-authorized reusable call. This job
+    # has no Actions write or AWS deployment steps of its own.
+    needs: promote
+    if: >-
+      inputs.verify_dev_browser &&
+      needs.promote.result == 'success' &&
+      inputs.environment == 'dev' &&
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.sha == github.sha &&
+      github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/build.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: dev
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      result: ${{ steps.browser.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: lts/*
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: Run authenticated Dev smoke suite
+        id: browser
+        env:
+          DEV_SMOKE_BASE_URL: https://dev.recruiterreply.com
+          # Prefer dedicated Dev smoke names, while remaining compatible with
+          # the existing approved Playwright credential names in environment `dev`.
+          DEV_SMOKE_EMAIL: ${{ secrets.DEV_SMOKE_EMAIL || secrets.PLAYWRIGHT_USERNAME }}
+          DEV_SMOKE_PASSWORD: ${{ secrets.DEV_SMOKE_PASSWORD || secrets.PLAYWRIGHT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          response=$(curl --fail-with-body --silent --show-error \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=recruiterreply-dev-smoke")
+          token=$(jq --exit-status --raw-output '.value' <<< "$response")
+          test -n "$token"
+          test -n "$DEV_SMOKE_EMAIL"
+          test -n "$DEV_SMOKE_PASSWORD"
+          echo '::add-mask::'"$token"
+          # Fail before browser navigation if the CI credential does not belong
+          # to the workflow already trusted by the Dev ingress.
+          DEV_SMOKE_OIDC_TOKEN="$token" node -e '
+            try {
+              const claims = JSON.parse(Buffer.from(process.env.DEV_SMOKE_OIDC_TOKEN.split(".")[1], "base64url"));
+              if (claims.job_workflow_ref !== "moojjoo/recruiterreply/.github/workflows/promote.yml@refs/heads/main") throw Error();
+            } catch { console.error("Unexpected Dev browser smoke workflow identity"); process.exit(1); }'
+          DEV_SMOKE_OIDC_TOKEN="$token" npx playwright test tests/e2e/dev-authenticated.spec.ts
+          echo "result=success" >> "$GITHUB_OUTPUT"

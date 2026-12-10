@@ -19,8 +19,16 @@ test.describe('deployed Dev authenticated smoke', () => {
       await route.continue({ headers: { ...route.request().headers(), 'x-rr-ci-oidc-token': oidcToken! } });
     });
 
-    await page.goto('/login');
-    await page.getByRole('button', { name: 'Continue with email' }).click();
+    const login = await page.goto('/login');
+    const loginUrl = new URL(page.url());
+    expect(loginUrl.origin === origin && loginUrl.pathname === '/login',
+      'Dev browser did not reach the application login route').toBe(true);
+    expect(login?.status(), 'Dev application login returned an unexpected HTTP status').toBe(200);
+    await page.getByRole('button', { name: 'Continue with email' }).click({ timeout: 10000 });
+    await page.waitForURL((url) => url.origin === 'https://app-auth-dev.recruiterreply.com'
+      && url.pathname === '/login', { timeout: 10000 }).catch(() => {
+      throw new Error('Dev browser did not reach the approved app sign-in host');
+    });
     await page.getByLabel(/username|email/i).fill(email!);
     await page.getByLabel(/password/i).fill(password!);
     await page.getByRole('button', { name: /sign in|login/i }).click();

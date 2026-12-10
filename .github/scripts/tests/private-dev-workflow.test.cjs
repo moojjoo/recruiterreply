@@ -12,8 +12,8 @@ const authenticatedSetup = readFileSync(join(root, '../tests/e2e/authenticated/a
 
 test('Dev deployment remains opt-in and mints only short-lived OIDC smoke credentials', () => {
   assert.match(build, /DEV_AUTHENTICATED_SMOKE_READY == 'true'/);
-  assert.match(build, /DEV_SMOKE_EMAIL: \$\{\{ secrets\.DEV_SMOKE_EMAIL \|\| secrets\.PLAYWRIGHT_USERNAME \}\}/);
-  assert.match(build, /DEV_SMOKE_PASSWORD: \$\{\{ secrets\.DEV_SMOKE_PASSWORD \|\| secrets\.PLAYWRIGHT_PASSWORD \}\}/);
+  assert.match(promote, /DEV_SMOKE_EMAIL: \$\{\{ secrets\.DEV_SMOKE_EMAIL \|\| secrets\.PLAYWRIGHT_USERNAME \}\}/);
+  assert.match(promote, /DEV_SMOKE_PASSWORD: \$\{\{ secrets\.DEV_SMOKE_PASSWORD \|\| secrets\.PLAYWRIGHT_PASSWORD \}\}/);
   assert.doesNotMatch(build, /DEV_SMOKE_(SESSION_COOKIE|API_TOKEN)/);
   assert.match(promote, /id-token: write/);
   assert.match(promote, /audience=recruiterreply-dev-smoke/);
@@ -122,4 +122,21 @@ test('Dev no-op reports not-run without manufacturing acceptance and keeps delib
   for (const field of ['deployed_sha', 'backend_digest', 'test_revision']) {
     assert.match(authenticated, new RegExp(field + ':\\n[^\\n]*\\n        required: true'));
   }
+});
+
+test('Dev browser follows existing reusable promotion without a second permission-bearing call', () => {
+  const caller = build.slice(build.indexOf('  deploy-dev:'), build.indexOf('  verify-dev-seo-http:'));
+  assert.match(caller, /uses: \.\/\.github\/workflows\/promote\.yml/);
+  assert.match(caller, /verify_dev_browser: true/);
+  assert.doesNotMatch(build, /authenticated-dev-playwright:|ACTIONS_ID_TOKEN_REQUEST_TOKEN|DEV_SMOKE_PASSWORD/);
+  assert.match(build, /needs\.deploy-dev\.outputs\.authenticated_browser == 'success'/);
+  const browser = promote.slice(promote.indexOf('  dev-browser-smoke:'));
+  assert.match(browser, /needs: promote/);
+  assert.match(browser, /needs\.promote\.result == 'success'/);
+  assert.match(browser, /inputs\.environment == 'dev'/);
+  assert.match(browser, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(browser, /inputs\.sha == github\.sha/);
+  assert.match(browser, /claims\.job_workflow_ref !== "moojjoo\/recruiterreply\/\.github\/workflows\/promote\.yml@refs\/heads\/main"/);
+  assert.match(browser, /echo "result=success" >> "\$GITHUB_OUTPUT"/);
+  assert.doesNotMatch(browser, /configure-aws-credentials|aws ssm|actions: write|deployments: read/);
 });
