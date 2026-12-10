@@ -328,38 +328,18 @@ jobs:
   authenticated-dev-playwright:
     needs: deploy-dev
     if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && vars.DEV_AUTHENTICATED_SMOKE_READY == 'true'
-    runs-on: ubuntu-24.04
-    environment: dev
     permissions:
       contents: read
       id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: lts/*
-      - name: Install dependencies
-        run: npm ci
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
-      - name: Run authenticated Dev smoke suite
-        env:
-          DEV_SMOKE_BASE_URL: https://dev.recruiterreply.com
-          # Prefer dedicated Dev smoke names, while remaining compatible with
-          # the existing approved Playwright credential names in environment `dev`.
-          DEV_SMOKE_EMAIL: ${{ secrets.DEV_SMOKE_EMAIL || secrets.PLAYWRIGHT_USERNAME }}
-          DEV_SMOKE_PASSWORD: ${{ secrets.DEV_SMOKE_PASSWORD || secrets.PLAYWRIGHT_PASSWORD }}
-        run: |
-          set -euo pipefail
-          response=$(curl --fail-with-body --silent --show-error \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=recruiterreply-dev-smoke")
-          token=$(jq --exit-status --raw-output '.value' <<< "$response")
-          test -n "$token"
-          test -n "$DEV_SMOKE_EMAIL"
-          test -n "$DEV_SMOKE_PASSWORD"
-          echo '::add-mask::'"$token"
-          DEV_SMOKE_OIDC_TOKEN="$token" npx playwright test tests/e2e/dev-authenticated.spec.ts
+    uses: ./.github/workflows/promote.yml
+    with:
+      environment: dev
+      sha: ${{ github.sha }}
+      frontend_url: https://dev.recruiterreply.com
+      api_base_url: https://dev.recruiterreply.com/api
+      api_url: https://dev.recruiterreply.com
+      robots_txt: ''
+      dev_browser_smoke_only: true
 
   dev-ready-notification:
     needs: [deploy-dev, verify-dev-seo-http, authenticated-dev-playwright]
