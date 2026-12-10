@@ -73,6 +73,16 @@ For new or changed user-facing flows, include the following evidence in the PR b
 - **Report:** Record the flows, states, devices or viewport sizes, and assistive technology checked, plus results and any unverified criteria. Keep unresolved in-scope failures out of release. Do not claim conformance based on automation alone. See [W3C accessibility evaluation guidance](https://www.w3.org/WAI/test-evaluate/).
 - **No UI impact:** Mark accessibility review not applicable and state why.
 
+## Closeout for documentation-only issues
+
+Use this manual closeout path only when the issue acceptance criteria are entirely documentation, and the merged diff changes only prose. Changing runtime behavior, deployment or test configuration, executable examples used by CI, or automation rules implemented in code is not documentation-only. This distinction does not lower the PR's risk tier or remove required reviews, checks, or exact-commit approval.
+
+1. Confirm that the linked PR merged into the default branch and verify the documented changes on that branch. Review the merged diff and acceptance criteria, not just the file extensions or PR label.
+2. If the issue mixes documentation and live work, move the remaining acceptance criteria to an explicitly linked, open issue before closing the documentation scope.
+3. Leave a closeout note with the merged PR, commit, and what was verified. State that live Dev acceptance was not claimed. Close the documentation issue as completed; if it is on the project board, update its status without marking any release accepted.
+
+Keep the existing Dev acceptance and reconciliation workflow for changes whose acceptance depends on a live release. Do not mark a failed or skipped smoke test as passed, give a release the verified label, or loosen any approval or Production gate to close a docs issue.
+
 ## Guardrails
 
 - One focused issue and branch per independently reviewable change.
