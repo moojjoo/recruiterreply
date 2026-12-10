@@ -27,6 +27,8 @@ Cash collected is separate from contracted MRR/ARR. Different currencies are nev
 
 The deterministic calculator accepts normalized synthetic facts containing event ID, billing object ID, subscription ID, UTC occurrence time, environment, plan, currency, amount, and optional contracted monthly amount. It filters one environment; deduplicates webhook and invoice/refund IDs; orders lifecycle state by occurrence time rather than delivery time; keeps cash separate from recurring value; reports currencies separately; and returns nullable values plus stable warnings for unavailable inputs.
 
+The offline calculator can show collected cash less known refunds and known AI costs as a cash subtotal. That is not contribution margin, even when all three cash-subtotal inputs are present. Actual contribution margin remains unknown until recognized revenue, Stripe fees, and defined variable costs are also available.
+
 Synthetic tests use invented identifiers and amounts only. They do not establish correctness of live Stripe configuration or customer figures.
 
 ## Current gaps and warnings

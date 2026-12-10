@@ -66,13 +66,15 @@ public static class SubscriptionEconomicsReportBuilder
         var invoices = relevant.Where(f => f.Type == SubscriptionEconomicsFactType.InvoicePaid).ToList();
         var refunds = relevant.Where(f => f.Type == SubscriptionEconomicsFactType.Refund).ToList();
         var costs = relevant.Where(f => f.Type == SubscriptionEconomicsFactType.AiCost).ToList();
-        long? cash = invoices.All(f => f.AmountMinor.HasValue) ? invoices.Sum(f => f.AmountMinor!.Value) : null;
-        if (invoices.Any(f => !f.AmountMinor.HasValue)) warnings.Add($"CASH_DATA_INCOMPLETE:{currency}");
+        long? cash = SumIfComplete(invoices, "CASH", currency, warnings);
         long? refundTotal = SumIfComplete(refunds, "REFUND", currency, warnings);
         long? costTotal = SumIfComplete(costs, "AI_COST", currency, warnings);
-        long? contribution = cash.HasValue && refundTotal.HasValue && costTotal.HasValue
-            ? cash.Value - refundTotal.Value - costTotal.Value : null;
-        return new(currency, cash, refundTotal, costTotal, contribution);
+        long? cashSubtotal = cash.HasValue && refundTotal.HasValue && costTotal.HasValue
+            ? checked(cash.Value - refundTotal.Value - costTotal.Value) : null;
+        // Cash receipts are not recognized revenue; this model also lacks Stripe fees and other variable costs.
+        warnings.Add($"CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:{currency}");
+        return new(currency, cash, refundTotal, costTotal, ContributionMinor: null,
+            CashLessRefundsAndAiCostMinor: cashSubtotal);
     }
 
     private static long? SumIfComplete(IReadOnlyList<SubscriptionEconomicsFact> facts, string name, string currency, ICollection<string> warnings)
