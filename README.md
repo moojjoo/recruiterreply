@@ -44,6 +44,10 @@ Repository automation does not grant itself authority to merge or deploy. Owner 
 
 Feature-branch and pull-request runs verify changes but do not release them. Dev and Test releases originate from verified commits on `main` through the existing workflows. A release is not treated as deployed merely because CI or a build passed: the environment deployment, immutable release identity, and required smoke or boundary verification must succeed for the same SHA. Production remains a separate, explicit promotion with its own approval gates. See [release promotion controls](docs/RELEASE_PROMOTION.md) and the [workflow inventory](docs/GITHUB_ACTIONS_WORKFLOW_INVENTORY.md).
 
+### Accessibility
+
+RecruiterReply follows a [WCAG 2.2 Level AA review process](docs/DEVELOPMENT_WORKFLOW.md#accessibility-review-wcag-22-aa) for new and changed user-facing workflows. Reviews combine automated scans with manual checks for keyboard navigation, visible focus, screen-reader behavior, contrast, and mobile reflow. Pull requests document what was tested and what remains unverified. This is our engineering standard, not a claim of site-wide conformance.
+
 ### Environment topology
 
 Dedicated physical Dev/Production isolation is a planned target, not a completed repository claim. The current [shared-host operations runbook](docs/SHARED_EC2_OPERATIONS_RUNBOOK.md) documents one-host safety controls and split criteria. The checked-in multi-environment Compose file defines separate Dev, Test, and Production application/database names while referencing one PostgreSQL service and placeholder superuser settings. That configuration is repository evidence only; it does not by itself verify the live topology or credentials.
