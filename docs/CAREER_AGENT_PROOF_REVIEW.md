@@ -23,3 +23,26 @@ an application review that traces each claim back to candidate-confirmed evidenc
 and catches packet changes after review. Do not market this as a world-first.
 
 Run: node --test frontend/src/utils/applicationProofReview.test.mjs
+
+## Local review-screen preview
+
+Run from the repository root after installing the root and frontend dependencies:
+
+```bash
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 4182 --strictPort
+# In a second terminal:
+node tests/e2e/career-agent-preview.local.mjs
+```
+
+Open http://127.0.0.1:4182/career-agent-preview from that computer.
+This route exists only in the local Vite development build and uses
+fictional examples. There is no auth, API, persistence, analytics, payment, job
+discovery, or submission in the preview. Changing the selected job or any
+review field invalidates the sample review. An employment gap only requires
+acknowledgment; no explanation is requested and it does not affect match rank.
+
+Before a deployed Dev pilot: implement a default-off server feature flag and
+server-side entitlement, and then connect candidate preferences and secure
+document intake, source-linked job matches, editable truthful drafts, and a
+review queue. Bind real approval to the exact reviewed packet and destination.
+Show status and a manual handoff where direct submission is not authorized.
