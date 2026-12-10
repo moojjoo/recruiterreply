@@ -94,7 +94,19 @@ jobs:
                 core.notice('PR #' + full.number + ': applied execute-dev label');
               }
               const {issueNumberFromPullRequest, ensureIssueLink} = require('./.github/scripts/pr-issue-linking.cjs');
-              const linkedIssue = issueNumberFromPullRequest(full);
+              let linkedIssue = issueNumberFromPullRequest(full);
+              if (linkedIssue && (labeled || managed)) {
+                try {
+                  const {data: issue} = await github.rest.issues.get({owner, repo, issue_number:linkedIssue});
+                  if (issue.pull_request) linkedIssue = null;
+                } catch (e) {
+                  if (e.status !== 404) throw e;
+                  linkedIssue = null;
+                }
+              } else {
+                // A closing link identifies the issue, but does not opt a PR into execute-dev.
+                linkedIssue = null;
+              }
               if (linkedIssue) {
                 const linkedBody = ensureIssueLink(full.body || '', linkedIssue);
                 if (linkedBody !== (full.body || '')) {
@@ -173,7 +185,7 @@ jobs:
                 pr:full, checks:checkResponse.check_runs, reviews,
                 changedFiles, ownerAuthorization:authorization.authorized,
                 threads:item.reviewThreads.nodes, dependenciesMerged, trustedDependabotUpdate,
-                majorDependabotUpdate, maintainerApproved
+                majorDependabotUpdate, maintainerApproved, linkedIssuePresent:Boolean(linkedIssue)
               });
               await publishPolicyCheck(full, result);
               core.notice(`PR #${full.number}: risk=${result.risk}; readiness=${result.eligible ? 'eligible' : 'blocked'}`);
@@ -182,7 +194,9 @@ jobs:
                 if (context.eventName === 'workflow_run' && context.payload.workflow_run?.conclusion === 'failure') {
                   await remediation.report({github, context: {...context, repo: {owner, repo}, payload: {pull_request: full}}, core});
                 }
-                const nextStep = risk === 'high' && !authorization.authorized
+                const nextStep = !linkedIssue && !trustedDependabotUpdate && !majorDependabotUpdate
+                  ? 'Provide one unambiguous same-repository issue link, such as Closes #123.'
+                  : risk === 'high' && !authorization.authorized
                   ? `${authorization.reason}. The repository owner must comment exactly \`/execute-dev ${linkedIssue || '<issue>'}\` after the final push.`
                   : result.checkState.pending.length || result.checkState.missing.length
                     ? 'Waiting for all required checks on the current PR head SHA. The workflow will reevaluate on check completion.'

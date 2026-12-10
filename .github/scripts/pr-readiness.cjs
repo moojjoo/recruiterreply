@@ -4,6 +4,7 @@
 function classifyRisk(files) {
   if (!Array.isArray(files) || !files.length) return 'high';
   let tier = 'low';
+  const policyDocument = /(^|\/)(?:AGENTS|CLAUDE|GEMINI|SECURITY|CONTRIBUTING|COPILOT-INSTRUCTIONS|DEVELOPMENT_WORKFLOW|RELEASE_PROMOTION|DATABASE_MIGRATION_POLICY|GITHUB_ACTIONS_WORKFLOW_INVENTORY)\.md$/i;
   for (const item of files) {
     const f = typeof item === 'string' ? item : item && item.filename;
     const previous = typeof item === 'object' && item ? item.previous_filename : undefined;
@@ -13,8 +14,8 @@ function classifyRisk(files) {
     if (status === 'renamed' && (!previous || classifyRisk([previous]) === 'high')) return 'high';
     if (status === 'removed') return 'high';
     const sensitive = /(^|\/)(\.github|infra|infrastructure|terraform|migrations|secrets|iam|auth|security|payments?|billing|stripe|webhooks?|deploy|release|scripts)(\/|$)|(^|\/)(Dockerfile|docker-compose[^/]*|package(?:-lock)?\.json|.*\.tf(?:vars)?|.*\.ya?ml|.*\.csproj|.*\.sln|.*\.props|.*\.targets|.*\.env[^/]*)$/i;
-    if (sensitive.test(f)) return 'high';
-    if (/^(docs\/[a-zA-Z0-9_./-]+\.md|README\.md|frontend\/src\/[a-zA-Z0-9_./-]+\.(?:css|scss))$/.test(f)) continue;
+    if (sensitive.test(f) || policyDocument.test(f)) return 'high';
+    if (/^(docs\/[a-zA-Z0-9_./-]+\.md|(?:README|CHANGELOG|SETUP_GUIDE)\.md|frontend\/src\/[a-zA-Z0-9_./-]+\.(?:css|scss))$/.test(f)) continue;
     if (/^(frontend\/src\/[a-zA-Z0-9_./-]+\.(?:jsx?|tsx?)|frontend\/tests?\/[a-zA-Z0-9_./-]+\.(?:jsx?|tsx?)|backend\/[a-zA-Z0-9_./-]+\.(?:cs|csx))$/.test(f) &&
         !/(^|\/)(auth|security|payments?|billing|stripe|webhooks?|config|middleware|startup|program|identity|secrets)(\/|\.|$)/i.test(f)) {
       tier = 'medium';
@@ -186,11 +187,12 @@ function hasCurrentMaintainerApproval({reviews = [], ownerLogin, headSha}) {
   return latest.get(ownerLogin)?.state === 'APPROVED';
 }
 
-function validateReadiness({pr, checks = [], reviews = [], threads = [], dependenciesMerged = true, changedFiles = [], trustedDependabotUpdate = false, ownerAuthorization = false, majorDependabotUpdate = false, maintainerApproved = false}) {
+function validateReadiness({pr, checks = [], reviews = [], threads = [], dependenciesMerged = true, changedFiles = [], trustedDependabotUpdate = false, ownerAuthorization = false, majorDependabotUpdate = false, maintainerApproved = false, linkedIssuePresent = true}) {
   const reasons = [];
   if (pr.draft) reasons.push('PR is draft');
   const risk = classifyRisk(changedFiles);
   if (majorDependabotUpdate && !maintainerApproved) reasons.push('Major Dependabot update requires an approving review from the repository maintainer on the current commit');
+  if (!linkedIssuePresent && !trustedDependabotUpdate && !majorDependabotUpdate) reasons.push('Missing or ambiguous same-repository issue link');
   if (risk === 'high' && !trustedDependabotUpdate && !majorDependabotUpdate && !ownerAuthorization) reasons.push('High/unknown risk change requires owner execute-dev authorization for the current SHA');
   const dependencyUpdateTrusted = trustedDependabotUpdate || majorDependabotUpdate;
   const body = pr.body || '';

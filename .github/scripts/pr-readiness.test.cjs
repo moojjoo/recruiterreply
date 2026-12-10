@@ -34,3 +34,17 @@ for (const [label, update] of [
 test('absent applicable CodeQL check remains blocking',()=>assert.equal(validateReadiness({pr,checks:checks.filter(c=>c.name !== 'analyze (javascript-typescript)'),changedFiles:['frontend/src/App.tsx']}).eligible,false));
 test('changed head SHA blocks stale checks',()=>assert.equal(validateReadiness({pr:{...pr,head:{sha:'b'.repeat(40)}},checks,changedFiles:['frontend/src/App.tsx']}).eligible,false));
 test('unresolved thread blocks',()=>assert.equal(validateReadiness({pr,checks,threads:[{isResolved:false,isOutdated:false}],changedFiles:['frontend/src/App.tsx']}).eligible,false));
+
+test('ordinary Markdown is low risk but policy and agent instructions remain high', () => {
+  assert.equal(classifyRisk(['CHANGELOG.md','SETUP_GUIDE.md','docs/USAGE_GUIDE.md']), 'low');
+  for (const path of ['AGENTS.md','docs/AGENTS.md','docs/DEVELOPMENT_WORKFLOW.md','docs/RELEASE_PROMOTION.md','SECURITY.md','.github/workflows/execute-pr-automation.yml','backend/Auth/Login.cs','backend/Billing/Invoice.cs','infra/main.tf']) {
+    assert.equal(classifyRisk(['README.md',path]), 'high', path);
+  }
+});
+test('routine docs still require current checks, an issue link and a non-draft PR', () => {
+  const input = {pr, checks, changedFiles:['CHANGELOG.md']};
+  assert.equal(validateReadiness(input).eligible, true);
+  assert.equal(validateReadiness({...input, linkedIssuePresent:false}).eligible, false);
+  assert.equal(validateReadiness({...input, checks:[]}).eligible, false);
+  assert.equal(validateReadiness({...input, pr:{...pr,draft:true}}).eligible, false);
+});
