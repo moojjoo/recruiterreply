@@ -35,7 +35,14 @@ const Opportunities = lazy(() => import("./pages/Opportunities").then((module) =
 const CareerProfile = lazy(() => import("./pages/CareerProfile").then((module) => ({ default: module.CareerProfile })));
 const RecruiterInbox = lazy(() => import("./pages/RecruiterInbox").then((module) => ({ default: module.RecruiterInbox })));
 
+// This fixture-only surface is compiled out of deployed builds.
+const CareerAgentPreview = import.meta.env.DEV ? lazy(() => import("./pages/CareerAgentPreview")) : null;
+
 function App({ server = false, initialPath = "/" }: { server?: boolean; initialPath?: string }) {
+  if (CareerAgentPreview && !server && window.location.pathname === "/career-agent-preview") {
+    return <Suspense fallback={<p role="status">Loading sample…</p>}><CareerAgentPreview /></Suspense>;
+  }
+
   const Router = server ? MemoryRouter : BrowserRouter;
   return (
     <ErrorBoundary>
