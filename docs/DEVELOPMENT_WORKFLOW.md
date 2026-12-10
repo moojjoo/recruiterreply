@@ -64,6 +64,15 @@ Project 2 has automatic intake and closed-item workflows enabled. New qualifying
 
 **Open questions:** Any decisions required before coding.
 
+## Accessibility review (WCAG 2.2 AA)
+
+For new or changed user-facing flows, include the following evidence in the PR before marking it ready for review:
+
+- **Automated:** Run an accessibility scan (such as axe in Playwright) on affected pages and states, including validation errors, dialogs, and supported light/dark themes where applicable. Fix violations in scope.
+- **Manual:** Verify keyboard-only completion, logical and visible focus that is not obscured, screen-reader labels and announcements, contrast, zoom and mobile reflow, and pointer target size where applicable.
+- **Report:** Record the flows, states, devices or viewport sizes, and assistive technology checked, plus results and any unverified criteria. Keep unresolved in-scope failures out of release. Do not claim conformance based on automation alone. See [W3C accessibility evaluation guidance](https://www.w3.org/WAI/test-evaluate/).
+- **No UI impact:** Mark accessibility review not applicable and state why.
+
 ## Guardrails
 
 - One focused issue and branch per independently reviewable change.
