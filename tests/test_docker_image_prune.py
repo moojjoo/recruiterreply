@@ -1,5 +1,6 @@
 """Unit tests for the image retention selection algorithm (no Docker required)."""
 import importlib.util
+from datetime import datetime, timezone
 import pathlib
 import subprocess
 import sys
@@ -64,6 +65,38 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual({image["Id"] for image in retained},
                          {images[0]["Id"], images[1]["Id"], images[2]["Id"]})
         self.assertEqual(candidates, [])
+
+    def test_local_window_and_rollback_floor_on_shared_host(self):
+        ids = [f"{n:040x}" for n in range(1, 12)]
+        policy = {"dev": ids[0:4], "test": ids[4:5], "prod": ids[5:6]}
+        images = [self.image(n, [f"example/backend:{sha}"]) for n, sha in enumerate(ids, 1)]
+        images[6]["Created"] = "2026-11-26T00:00:00.000000001Z"  # At cutoff.
+        images[7]["Created"] = "2026-11-25T23:59:59Z"
+        images[8]["Created"] = "unknown"
+        images[9]["RepoTags"].append("example/backend:rollback-manual")
+        del images[10]["Created"]
+        now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        _, pinned, retained, candidates = module.plan_with_policy(
+            images, {images[7]["Id"]}, "example/backend", policy, now=now)
+        self.assertEqual([i["Id"] for i in pinned], [images[7]["Id"]])
+        self.assertEqual({i["Id"] for i in candidates}, {images[3]["Id"]})
+        self.assertTrue({images[n]["Id"] for n in [0, 1, 2, 4, 5, 6, 8, 9, 10]}
+                        .issubset(i["Id"] for i in retained))
+        _, _, _, unpinned_candidates = module.plan_with_policy(
+            images, set(), "example/backend", policy, now=now)
+        self.assertEqual({i["Id"] for i in unpinned_candidates},
+                         {images[3]["Id"], images[7]["Id"]})
+
+    def test_local_plan_digest_changes_when_image_ages_out(self):
+        policy = {k: ["a" * 40] for k in ("dev", "test", "prod")}
+        image = {"Id": "sha256:1", "Created": "2026-11-26T00:00:00Z",
+                 "RepoTags": ["example/backend:" + "b" * 40]}
+        def digest(day):
+            _, pinned, retained, candidates = module.plan_with_policy(
+                [image], set(), "example/backend", policy,
+                now=datetime(2026, 12, day, tzinfo=timezone.utc))
+            return module.plan_digest("example/backend", policy, pinned, retained, candidates)
+        self.assertNotEqual(digest(10), digest(11))
 
     def test_load_policy_rejects_excess_history(self):
         import json

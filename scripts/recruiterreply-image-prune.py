@@ -4,16 +4,21 @@
 Policy-based apply can require a preview digest to prevent stale approval.
 """
 import argparse
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
 DEFAULT_REPO = "178522450316.dkr.ecr.us-east-1.amazonaws.com/recruiterreply-backend"
 LOCK = "/tmp/recruiterreply-docker-deploy.lock"
 POLICY_LIMITS = {"dev": 10, "test": 5, "prod": 4}
+LOCAL_RETENTION_DAYS = 14
+LOCAL_RELEASE_FLOOR = 3  # Current/in-flight release plus up to two fallbacks.
+FULL_SHA = re.compile(r"[a-f0-9]{40}")
 
 
 def docker(*args):
@@ -71,13 +76,30 @@ def load_policy(path):
     return policy
 
 
-def plan_with_policy(images, referenced, repo, policy):
-    backend = [i for i in images if any(t.startswith(repo + ":") for t in (i.get("RepoTags") or []))]
-    backend.sort(key=lambda i: (i["Created"], i["Id"]), reverse=True)
+def created_before(image, cutoff):
+    created = image.get("Created")
+    if not isinstance(created, str):
+        return False
+    try:
+        stamp = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        return stamp.tzinfo is not None and stamp < cutoff
+    except (ValueError, OverflowError):
+        return False
+
+
+def plan_with_policy(images, referenced, repo, policy, *, now=None):
+    cutoff = (now if now is not None else datetime.now(timezone.utc)) - timedelta(
+        days=LOCAL_RETENTION_DAYS)
+    backend = [i for i in images if target_tags(i, repo)]
+    backend.sort(key=lambda i: (str(i.get("Created") or ""), i["Id"]), reverse=True)
     pinned = [i for i in backend if i["Id"] in referenced]
-    approved_tags = {f"{repo}:{sha}" for values in policy.values() for sha in values}
-    retained = [i for i in backend if i["Id"] not in referenced
-                and approved_tags.intersection(i.get("RepoTags") or [])]
+    rollback_tags = {f"{repo}:{sha}" for values in policy.values()
+                     for sha in values[:LOCAL_RELEASE_FLOOR]}
+    retained = [i for i in backend if i["Id"] not in referenced and (
+        rollback_tags.intersection(target_tags(i, repo))
+        or any(not FULL_SHA.fullmatch(tag[len(repo) + 1:]) for tag in target_tags(i, repo))
+        or not created_before(i, cutoff)
+    )]
     protected_ids = {i["Id"] for i in pinned + retained}
     candidates = [i for i in backend if i["Id"] not in protected_ids]
     return backend, pinned, retained, candidates
@@ -94,6 +116,12 @@ def plan_digest(repo, policy, pinned, retained, candidates):
                "pinned": image_state(pinned),
                "retained": image_state(retained),
                "candidates": image_state(candidates)}
+    if policy is not None:
+        payload["local_policy"] = {
+            "retention_days": LOCAL_RETENTION_DAYS,
+            "release_floor": LOCAL_RELEASE_FLOOR,
+            "protect_non_sha_tags": True,
+        }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
