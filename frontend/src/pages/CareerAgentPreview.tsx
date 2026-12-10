@@ -13,8 +13,9 @@ const findingsText: Record<ReviewFinding, string> = {
   'claim-evidence': 'Confirm evidence for the sample claim or remove it from the draft.',
 };
 
-const panel = 'rounded-xl border border-slate-700 bg-slate-900 p-5';
-const control = 'min-h-11 rounded-lg border border-slate-500 bg-slate-950 px-3 py-2 text-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300';
+const panel = 'min-w-0 rounded-xl border border-slate-700 bg-slate-900 p-4 sm:p-5';
+const control = 'w-full min-w-0 min-h-11 rounded-lg border border-slate-500 bg-slate-950 px-3 py-2 text-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300';
+const checkbox = 'size-6 shrink-0 accent-sky-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300';
 const action = 'min-h-11 rounded-lg border border-slate-500 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300';
 
 export default function CareerAgentPreview() {
@@ -68,23 +69,24 @@ export default function CareerAgentPreview() {
           <section className={panel + ' space-y-5'} aria-labelledby="confirm-heading">
             <h2 id="confirm-heading" className="text-xl font-semibold text-white">2. Verify the facts</h2>
             <label className="flex min-h-11 items-center gap-3">
-              <input type="checkbox" checked={contactCurrent} onChange={(event) => {
+              <input type="checkbox" className={checkbox} checked={contactCurrent} onChange={(event) => {
                 const next = event.currentTarget.checked;
                 update(() => setContactCurrent(next));
               }} />
-              Sample contact is current: alex@example.invalid
+              <span className="min-w-0 [overflow-wrap:anywhere]">Sample contact is current: alex@example.invalid</span>
             </label>
             <label className="flex flex-col gap-2">
               Prior role end month (started March 2022)
-              <input type="month" className={control} min="2022-03" max="2026-12" value={end}
+              <input type="month" className={control} aria-describedby="sample-month-hint" min="2022-03" max="2026-12" value={end}
                 onChange={(event) => {
                   const next = event.currentTarget.value;
                   update(() => { setEnd(next); setGapReviewed(false); });
                 }} />
             </label>
+            <p id="sample-month-hint" className="-mt-3 text-sm text-slate-300">Choose a month from March 2022 through December 2026.</p>
             {findings.includes('employment-gap') || gapReviewed ? (
               <label className="flex min-h-11 items-center gap-3">
-                <input type="checkbox" checked={gapReviewed} onChange={(event) => {
+                <input type="checkbox" className={checkbox} checked={gapReviewed} onChange={(event) => {
                   const next = event.currentTarget.checked;
                   update(() => setGapReviewed(next));
                 }} />
@@ -123,8 +125,9 @@ export default function CareerAgentPreview() {
               )}
             </div>
             <div className="flex flex-wrap gap-3">
-              <button type="button" className={action + ' bg-sky-300 text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-200'}
-                disabled={findings.length !== 0 || reviewed} onClick={() => setReviewed(true)}>Mark sample reviewed</button>
+              <button type="button" className={action + ' bg-sky-300 text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-200 aria-disabled:cursor-not-allowed aria-disabled:bg-slate-700 aria-disabled:text-slate-200'}
+                disabled={findings.length !== 0} aria-disabled={reviewed || undefined}
+                onClick={() => { if (!reviewed && findings.length === 0) setReviewed(true); }}>Mark sample reviewed</button>
               <button type="button" className={action} onClick={reset}>Reset sample</button>
             </div>
           </section>
