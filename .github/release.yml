@@ -1,0 +1,21 @@
+changelog:
+  exclude:
+    labels:
+      - dependencies
+      - github_actions
+      - GitHub Actions
+    authors:
+      - 'dependabot[bot]'
+  categories:
+    - title: Security
+      labels:
+        - security
+    - title: Added and improved
+      labels:
+        - enhancement
+    - title: Fixed
+      labels:
+        - bug
+    - title: Other changes
+      labels:
+        - '*'

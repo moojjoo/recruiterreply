@@ -27,9 +27,39 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check changelog or documented exemption
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const check = require('./.github/scripts/pr-changelog-policy.cjs');
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const expectedHead = context.payload.pull_request.head.sha;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (pr.head.sha !== expectedHead) {
+              core.setFailed('PR head changed; wait for verification on its latest commit.');
+              return;
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number, per_page: 100 });
+            const { data: latest } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (latest.head.sha !== expectedHead || latest.changed_files !== files.length || pr.body !== latest.body) {
+              core.setFailed('PR files or description changed during verification, or the file list is incomplete. Run verification again.');
+              return;
+            }
+            const result = check.evaluate(latest, files);
+            if (!result.ok) core.setFailed(result.message);
+            else core.notice(result.message);
+
+      - name: Test changelog policy
+        run: node --test .github/scripts/tests/pr-changelog-policy.test.cjs
 
       - name: Test private Dev deployment verification
         run: >-
