@@ -30,7 +30,7 @@ test.describe('deployed Dev authenticated smoke', () => {
       throw new Error('Dev browser did not reach the approved app sign-in host');
     });
     await page.getByLabel(/username|email/i).fill(email!);
-    await page.getByLabel(/password/i).fill(password!);
+    await page.getByLabel('Password', { exact: true }).fill(password!);
     await page.getByRole('button', { name: /sign in|login/i }).click();
 
     await expect(page).toHaveURL(/dashboard|home/);
