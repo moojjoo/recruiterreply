@@ -306,6 +306,7 @@ jobs:
       build_run_id: ${{ github.run_id }}
       api_base_url: /api
       auth_mode: cookie
+      verify_dev_browser: true
       frontend_url: https://dev.recruiterreply.com
       api_url: https://api-dev.recruiterreply.com
       robots_txt: |
@@ -325,25 +326,9 @@ jobs:
           DEV_CLOUDFRONT_DOMAIN: ${{ vars.DEV_CLOUDFRONT_DOMAIN }}
         run: node .github/scripts/private-dev-smoke.cjs --boundary-only
 
-  authenticated-dev-playwright:
-    needs: deploy-dev
-    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && vars.DEV_AUTHENTICATED_SMOKE_READY == 'true'
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/promote.yml
-    with:
-      environment: dev
-      sha: ${{ github.sha }}
-      frontend_url: https://dev.recruiterreply.com
-      api_base_url: https://dev.recruiterreply.com/api
-      api_url: https://dev.recruiterreply.com
-      robots_txt: ''
-      dev_browser_smoke_only: true
-
   dev-ready-notification:
-    needs: [deploy-dev, verify-dev-seo-http, authenticated-dev-playwright]
-    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.authenticated-dev-playwright.result == 'success'
+    needs: [deploy-dev, verify-dev-seo-http]
+    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.deploy-dev.outputs.authenticated_browser == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Publish Dev-ready handoff
@@ -361,8 +346,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   reconcile-dev-issues:
-    needs: [deploy-dev, verify-dev-seo-http, authenticated-dev-playwright]
-    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.authenticated-dev-playwright.result == 'success'
+    needs: [deploy-dev, verify-dev-seo-http]
+    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.deploy-dev.outputs.authenticated_browser == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -388,7 +373,7 @@ jobs:
             await reconcile({github, context, core});
 
   dev-lockdown-status:
-    needs: [verify, build, deploy-dev, verify-dev-seo-http, authenticated-dev-playwright]
+    needs: [verify, build, deploy-dev, verify-dev-seo-http]
     if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     steps:
@@ -399,7 +384,7 @@ jobs:
           BUILD: ${{ needs.build.result }}
           DEPLOY: ${{ needs.deploy-dev.result }}
           SMOKE: ${{ needs.verify-dev-seo-http.result }}
-          AUTHENTICATED_SMOKE: ${{ needs.authenticated-dev-playwright.result }}
+          AUTHENTICATED_SMOKE: ${{ needs.deploy-dev.outputs.authenticated_browser || 'not-run-or-failed' }}
         run: |
           {
             echo '### Dev deployment evidence'

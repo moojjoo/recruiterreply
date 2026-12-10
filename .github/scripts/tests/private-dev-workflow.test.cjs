@@ -124,17 +124,19 @@ test('Dev no-op reports not-run without manufacturing acceptance and keeps delib
   }
 });
 
-test('Dev browser uses the approved reusable identity without running promotion', () => {
-  const browserCaller = build.slice(build.indexOf('  authenticated-dev-playwright:'),
-    build.indexOf('  dev-ready-notification:'));
-  assert.match(browserCaller, /uses: \.\/\.github\/workflows\/promote\.yml/);
-  assert.match(browserCaller, /dev_browser_smoke_only: true/);
-  assert.doesNotMatch(browserCaller, /ACTIONS_ID_TOKEN_REQUEST_TOKEN|DEV_SMOKE_PASSWORD/);
-  assert.match(promote, /promote:\n\s+if: inputs\.dev_browser_smoke_only == false/);
+test('Dev browser follows existing reusable promotion without a second permission-bearing call', () => {
+  const caller = build.slice(build.indexOf('  deploy-dev:'), build.indexOf('  verify-dev-seo-http:'));
+  assert.match(caller, /uses: \.\/\.github\/workflows\/promote\.yml/);
+  assert.match(caller, /verify_dev_browser: true/);
+  assert.doesNotMatch(build, /authenticated-dev-playwright:|ACTIONS_ID_TOKEN_REQUEST_TOKEN|DEV_SMOKE_PASSWORD/);
+  assert.match(build, /needs\.deploy-dev\.outputs\.authenticated_browser == 'success'/);
   const browser = promote.slice(promote.indexOf('  dev-browser-smoke:'));
+  assert.match(browser, /needs: promote/);
+  assert.match(browser, /needs\.promote\.result == 'success'/);
   assert.match(browser, /inputs\.environment == 'dev'/);
   assert.match(browser, /github\.ref == 'refs\/heads\/main'/);
   assert.match(browser, /inputs\.sha == github\.sha/);
   assert.match(browser, /claims\.job_workflow_ref !== "moojjoo\/recruiterreply\/\.github\/workflows\/promote\.yml@refs\/heads\/main"/);
-  assert.doesNotMatch(browser, /configure-aws-credentials|aws ssm|actions: write/);
+  assert.match(browser, /echo "result=success" >> "\$GITHUB_OUTPUT"/);
+  assert.doesNotMatch(browser, /configure-aws-credentials|aws ssm|actions: write|deployments: read/);
 });

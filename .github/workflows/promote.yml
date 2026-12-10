@@ -9,7 +9,7 @@ on:
       sha:
         required: true
         type: string
-      dev_browser_smoke_only:
+      verify_dev_browser:
         required: false
         default: false
         type: boolean
@@ -43,6 +43,10 @@ on:
       robots_txt:
         required: true
         type: string
+    outputs:
+      authenticated_browser:
+        description: Explicit success from the Dev-only authenticated browser check
+        value: ${{ jobs.dev-browser-smoke.outputs.result }}
 permissions:
   # The deployment must explicitly dispatch the matching authenticated suite;
   # deployment_status is not emitted reliably for reusable workflow promotions.
@@ -58,7 +62,6 @@ env:
 
 jobs:
   promote:
-    if: inputs.dev_browser_smoke_only == false
     runs-on: ubuntu-24.04
     environment: ${{ inputs.environment }}
     concurrency:
@@ -1068,10 +1071,12 @@ jobs:
 
 
   dev-browser-smoke:
-    # A Dev-only browser call, never a deployment. Keep the same approved
-    # reusable workflow identity used for the existing machine-level checks.
+    # Run after deployment in the already-authorized reusable call. This job
+    # has no Actions write or AWS deployment steps of its own.
+    needs: promote
     if: >-
-      inputs.dev_browser_smoke_only &&
+      inputs.verify_dev_browser &&
+      needs.promote.result == 'success' &&
       inputs.environment == 'dev' &&
       github.repository == 'moojjoo/recruiterreply' &&
       github.ref == 'refs/heads/main' &&
@@ -1083,6 +1088,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      result: ${{ steps.browser.outputs.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -1093,6 +1100,7 @@ jobs:
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
       - name: Run authenticated Dev smoke suite
+        id: browser
         env:
           DEV_SMOKE_BASE_URL: https://dev.recruiterreply.com
           # Prefer dedicated Dev smoke names, while remaining compatible with
@@ -1117,3 +1125,4 @@ jobs:
               if (claims.job_workflow_ref !== "moojjoo/recruiterreply/.github/workflows/promote.yml@refs/heads/main") throw Error();
             } catch { console.error("Unexpected Dev browser smoke workflow identity"); process.exit(1); }'
           DEV_SMOKE_OIDC_TOKEN="$token" npx playwright test tests/e2e/dev-authenticated.spec.ts
+          echo "result=success" >> "$GITHUB_OUTPUT"
