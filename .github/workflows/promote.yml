@@ -43,6 +43,13 @@ on:
       robots_txt:
         required: true
         type: string
+    secrets:
+      CALLER_DEV_SMOKE_EMAIL:
+        description: Existing repository credential for the Dev-only browser smoke test
+        required: false
+      CALLER_DEV_SMOKE_PASSWORD:
+        description: Existing repository password for the Dev-only browser smoke test
+        required: false
     outputs:
       authenticated_browser:
         description: Explicit success from the Dev-only authenticated browser check
@@ -1103,19 +1110,27 @@ jobs:
         id: browser
         env:
           DEV_SMOKE_BASE_URL: https://dev.recruiterreply.com
-          # Prefer dedicated Dev smoke names, while remaining compatible with
-          # the existing approved Playwright credential names in environment `dev`.
-          DEV_SMOKE_EMAIL: ${{ secrets.DEV_SMOKE_EMAIL || secrets.PLAYWRIGHT_USERNAME }}
-          DEV_SMOKE_PASSWORD: ${{ secrets.DEV_SMOKE_PASSWORD || secrets.PLAYWRIGHT_PASSWORD }}
+          # Dev environment credentials take priority as a complete pair.
+          DEV_SMOKE_EMAIL: ${{ secrets.DEV_SMOKE_EMAIL && secrets.DEV_SMOKE_PASSWORD && secrets.DEV_SMOKE_EMAIL || secrets.PLAYWRIGHT_USERNAME }}
+          DEV_SMOKE_PASSWORD: ${{ secrets.DEV_SMOKE_PASSWORD && secrets.DEV_SMOKE_EMAIL && secrets.DEV_SMOKE_PASSWORD || secrets.PLAYWRIGHT_PASSWORD }}
+          CALLER_DEV_SMOKE_EMAIL: ${{ secrets.CALLER_DEV_SMOKE_EMAIL }}
+          CALLER_DEV_SMOKE_PASSWORD: ${{ secrets.CALLER_DEV_SMOKE_PASSWORD }}
         run: |
           set -euo pipefail
+          if [[ -z "$DEV_SMOKE_EMAIL" || -z "$DEV_SMOKE_PASSWORD" ]]; then
+            if [[ -z "$CALLER_DEV_SMOKE_EMAIL" || -z "$CALLER_DEV_SMOKE_PASSWORD" ]]; then
+              echo "::error::No complete credential pair is available to the Dev browser smoke test. Check the Dev environment or the explicitly mapped repository secrets."
+              exit 1
+            fi
+            export DEV_SMOKE_EMAIL="$CALLER_DEV_SMOKE_EMAIL"
+            export DEV_SMOKE_PASSWORD="$CALLER_DEV_SMOKE_PASSWORD"
+          fi
+          unset CALLER_DEV_SMOKE_EMAIL CALLER_DEV_SMOKE_PASSWORD
           response=$(curl --fail-with-body --silent --show-error \
             -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=recruiterreply-dev-smoke")
           token=$(jq --exit-status --raw-output '.value' <<< "$response")
           test -n "$token"
-          test -n "$DEV_SMOKE_EMAIL"
-          test -n "$DEV_SMOKE_PASSWORD"
           echo '::add-mask::'"$token"
           # Fail before browser navigation if the CI credential does not belong
           # to the workflow already trusted by the Dev ingress.

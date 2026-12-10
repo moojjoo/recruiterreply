@@ -330,6 +330,9 @@ jobs:
     # Do not attempt public HTTPS probes or claim deployment acceptance.
     if: ${{ vars.DEV_AUTHENTICATED_SMOKE_READY == 'true' }}
     uses: ./.github/workflows/promote.yml
+    secrets:
+      CALLER_DEV_SMOKE_EMAIL: ${{ secrets.DEV_SMOKE_EMAIL && secrets.DEV_SMOKE_PASSWORD && secrets.DEV_SMOKE_EMAIL || secrets.PLAYWRIGHT_USERNAME }}
+      CALLER_DEV_SMOKE_PASSWORD: ${{ secrets.DEV_SMOKE_PASSWORD && secrets.DEV_SMOKE_EMAIL && secrets.DEV_SMOKE_PASSWORD || secrets.PLAYWRIGHT_PASSWORD }}
     with:
       environment: dev
       sha: ${{ github.sha }}
