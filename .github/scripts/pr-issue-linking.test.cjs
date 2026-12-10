@@ -28,3 +28,25 @@ test('does not duplicate an existing issue link', () => {
   const body = '## Acceptance criteria\n- [x] Verify CI\n\nDev-Completes: #451';
   assert.equal(ensureIssueLink(body, 451), body);
 });
+
+for (const verb of ['Closes', 'Fixes', 'Resolves']) {
+  test(verb + ' identifies a single same-repository issue on a labeled docs branch', () => {
+    assert.equal(issueNumberFromPullRequest({head:{ref:'docs/example'}, body:verb + ' #805.'}), 805);
+  });
+}
+test('consistent routing hints agree; conflicting hints fail closed', () => {
+  const head = {ref:'fix/805-example'};
+  assert.equal(issueNumberFromPullRequest({head, body:'Closes #805\n\n/execute 805'}), 805);
+  for (const body of ['Closes #806', '/execute 806', 'Closes #805, #806', 'Closes other/project#805']) {
+    assert.equal(issueNumberFromPullRequest({head, body}), null);
+  }
+});
+test('quoted, commented, fenced and inline examples are not issue links', () => {
+  const body = ['> Closes #3', '<!-- Fixes #4 -->', '```', 'Resolves #5', '```', '`/execute 6`', '    Fixes #7', 'Closes #805'].join('\n');
+  assert.equal(issueNumberFromPullRequest({body}), 805);
+});
+test('multi-issue and pull-style cross-repository references are not eligible routing', () => {
+  for (const body of ['Fixes #805\nResolves #806', 'Closes #805, resolves #806', 'Fixes owner/other#805', 'Fixes #0']) {
+    assert.equal(issueNumberFromPullRequest({body}), null);
+  }
+});

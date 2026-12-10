@@ -2,13 +2,40 @@
 
 const ISSUE_MARKER = /(?:^|\n)(?:Refs|Dev-Completes):?\s+#(\d+)\b/gim;
 
+// Exclude Markdown examples, quoted lines, and comments from the routing decision.
+function issueRoutingText(body) {
+  let fence = null;
+  return String(body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/).map(line => {
+    const marker = /^ {0,3}([`~])\1{2,}/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[0].trim();
+      else if (marker[1] === fence[0] && marker[0].trim().length >= fence.length &&
+          !line.slice(marker[0].length).trim()) fence = null;
+      return '';
+    }
+    if (fence || /^(?: {0,3}>| {4}|\t)/.test(line)) return '';
+    return line.replace(/`+[^`]*`+/g, '');
+  }).join('\n');
+}
+
 function issueNumberFromPullRequest(pr) {
   const branch = pr.head?.ref || '';
   const branchMatch = branch.match(/^(?:feature|fix|bugfix|execute)\/(\d+)(?:-|$)/i);
-  if (branchMatch) return Number(branchMatch[1]);
-
-  const commandMatch = String(pr.body || '').match(/(?:^|\s)\/execute\s+(\d+)\b/i);
-  return commandMatch ? Number(commandMatch[1]) : null;
+  const body = issueRoutingText(pr.body);
+  const ids = new Set(branchMatch ? [branchMatch[1]] : []);
+  for (const match of body.matchAll(/(?:^|\s)\/execute[ \t]+(\d+)\b/gi)) ids.add(match[1]);
+  for (const line of body.split('\n')) {
+    const closing = /^ {0,3}(?:[-*][ \t]+)?(?:closes?|fix(?:es)?|resolves?)[ \t]*:?[ \t]+(.+)$/i.exec(line);
+    if (!closing || !closing[1].includes('#')) continue;
+    for (const target of closing[1].replace(/[.]$/, '').split(',')) {
+      const match = /^(?:(?:closes?|fix(?:es)?|resolves?)[ \t]+)?#(\d+)$/i.exec(target.trim());
+      if (!match) return null;
+      ids.add(match[1]);
+    }
+  }
+  if (ids.size !== 1) return null;
+  const id = Number([...ids][0]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 function linkedIssueNumbers(body = '') {
