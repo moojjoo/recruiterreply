@@ -22,8 +22,11 @@ public class SubscriptionEconomicsReportBuilderTests
         var report = SubscriptionEconomicsReportBuilder.Build(facts, new(Start, End, "test"));
         Assert.Equal(2417, report.ContractedMrrMinor);
         Assert.Equal(29004, report.ContractedArrMinor);
-        Assert.Equal(29000, Assert.Single(report.Currencies).CashCollectedMinor);
-        Assert.Equal(27583, report.Currencies[0].ContributionMinor);
+        var usd = Assert.Single(report.Currencies);
+        Assert.Equal(29000, usd.CashCollectedMinor);
+        Assert.Equal(27583, usd.CashLessRefundsAndAiCostMinor);
+        Assert.Null(usd.ContributionMinor);
+        Assert.Contains("CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:USD", report.Warnings);
         Assert.Contains("DUPLICATE_EVENT_IGNORED", report.Warnings);
     }
 
@@ -50,6 +53,7 @@ public class SubscriptionEconomicsReportBuilderTests
         Assert.Null(report.ContractedMrrMinor);
         Assert.Null(usd.RefundsMinor);
         Assert.Null(usd.AiCostMinor);
+        Assert.Null(usd.CashLessRefundsAndAiCostMinor);
         Assert.Null(usd.ContributionMinor);
         Assert.Contains("CONTRACT_STATE_UNAVAILABLE", report.Warnings);
         Assert.Contains("REFUND_DATA_UNAVAILABLE:USD", report.Warnings);
@@ -64,8 +68,25 @@ public class SubscriptionEconomicsReportBuilderTests
             new(Start, End, "test"));
         var usd = Assert.Single(report.Currencies);
         Assert.Null(usd.CashCollectedMinor);
+        Assert.Null(usd.CashLessRefundsAndAiCostMinor);
         Assert.Null(usd.ContributionMinor);
         Assert.Contains("CASH_DATA_INCOMPLETE:USD", report.Warnings);
+    }
+
+    [Fact]
+    public void Build_MissingInvoiceFactsDoNotBecomeZeroCash()
+    {
+        var facts = new[]
+        {
+            Fact("evt_refund", "re_1", "sub_1", SubscriptionEconomicsFactType.Refund, 1000),
+            Fact("evt_cost", "cost_1", "sub_1", SubscriptionEconomicsFactType.AiCost, 417)
+        };
+        var report = SubscriptionEconomicsReportBuilder.Build(facts, new(Start, End, "test"));
+        var usd = Assert.Single(report.Currencies);
+        Assert.Null(usd.CashCollectedMinor);
+        Assert.Null(usd.CashLessRefundsAndAiCostMinor);
+        Assert.Null(usd.ContributionMinor);
+        Assert.Contains("CASH_DATA_UNAVAILABLE:USD", report.Warnings);
     }
 
     [Fact]

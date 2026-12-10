@@ -12,7 +12,8 @@ public sealed record SubscriptionEconomicsPeriod(
 
 public sealed record CurrencyEconomics(
     string Currency, long? CashCollectedMinor, long? RefundsMinor,
-    long? AiCostMinor, long? ContributionMinor);
+    long? AiCostMinor, long? ContributionMinor,
+    long? CashLessRefundsAndAiCostMinor = null);
 
 public sealed record SubscriptionEconomicsReport(
     DateTimeOffset PeriodStartUtc,
