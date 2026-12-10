@@ -69,6 +69,10 @@ services:
         awslogs-create-group: "false"
         awslogs-group: /recruiterreply/dev/backend
         awslogs-stream: backend-dev
+        # Bound only the on-host troubleshooting cache; keep CloudWatch shipping.
+        cache-disabled: "false"
+        cache-max-size: "10m"
+        cache-max-file: "3"
 
   backend-test:
     image: ${BACKEND_IMAGE_TEST:-178522450316.dkr.ecr.us-east-1.amazonaws.com/recruiterreply-backend:test-latest}

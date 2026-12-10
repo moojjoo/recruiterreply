@@ -22,6 +22,24 @@ class SharedEc2SafetyTests(unittest.TestCase):
             self.assertIn(f"Database=recruiterreply_{environment}", COMPOSE)
             self.assertIn(f"awslogs-stream: backend-{environment}", COMPOSE)
 
+    def test_dev_only_log_cache_keeps_cloudwatch_and_local_troubleshooting(self):
+        _, separator, services = COMPOSE.partition("\n  backend-dev:\n")
+        self.assertTrue(separator)
+        dev, separator, _ = services.partition("\n  backend-test:\n")
+        self.assertTrue(separator)
+        for setting in (
+            "driver: awslogs",
+            "awslogs-group: /recruiterreply/dev/backend",
+            "awslogs-stream: backend-dev",
+            'cache-disabled: "false"',
+            'cache-max-size: "10m"',
+            'cache-max-file: "3"',
+        ):
+            self.assertIn(setting, dev)
+        for option in ("cache-disabled:", "cache-max-size:", "cache-max-file:"):
+            self.assertEqual(COMPOSE.count(option), 1)
+            self.assertIn(option, dev)
+
     def test_promotion_preflight_precedes_pull_and_targets_one_backend(self):
         self.assertIn("recruiterreply-host-preflight.sh", PROMOTE)
         self.assertLess(PROMOTE.index("recruiterreply-host-preflight.sh"), PROMOTE.index("docker compose --env-file"))
