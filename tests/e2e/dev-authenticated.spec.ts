@@ -1,40 +1,15 @@
-import { test, expect } from '@playwright/test';
+import { classifyFailure, devSmokeConfigured, expect, getFromApi, openDevPage, smokeEmail, submitToApi, test } from '../support/devSmoke';
+
+// Runs against the deployed Dev site after every Dev deployment (promote.yml).
+// Every user-facing feature needs a test here: see "Dev feature checks" in
+// docs/DEVELOPMENT_WORKFLOW.md.
 
 // Never retain credentialed pages in screenshots, traces, or videos.
 // Playwright only accepts these options at the top level of a file.
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
 
-const baseUrl = process.env.DEV_SMOKE_BASE_URL;
-const email = process.env.DEV_SMOKE_EMAIL;
-const password = process.env.DEV_SMOKE_PASSWORD;
-const oidcToken = process.env.DEV_SMOKE_OIDC_TOKEN;
-
-const cognitoOrigin = 'https://app-auth-dev.recruiterreply.com';
-const failureSignals = {
-  credentialError: /incorrect username or password|invalid username or password/i,
-  throttled: /too many attempts|attempt limit exceeded|too many requests/i,
-  challenge: /verification code|authentication code|new password|multi-factor authentication/i,
-} as const;
-
-function classifyFailure(url: URL, origin: string, signal?: keyof typeof failureSignals): string {
-  if (url.origin === origin) {
-    if (url.pathname === '/api/auth/cognito/callback') return 'app-callback-stalled';
-    if (url.pathname === '/login' && url.searchParams.has('error')) return 'app-returned-login-error';
-    return 'app-returned-without-dashboard';
-  }
-  if (url.origin !== cognitoOrigin) return 'unexpected-origin';
-  if (signal === 'credentialError') return 'cognito-credential-error-shown';
-  if (signal === 'throttled') return 'cognito-rate-limit-shown';
-  if (signal === 'challenge' || /^\/(?:mfa(?:[_-][a-z]+)?|selectChallenge|verifyCode|resetPassword)(?:\/|$)/i.test(url.pathname)) {
-    return 'cognito-challenge-shown';
-  }
-  return url.pathname === '/login' ? 'cognito-still-on-login' : 'cognito-other-screen';
-}
-
-// Never retain credentialed pages in screenshots, traces, or videos.
-test.use({ screenshot: 'off', trace: 'off', video: 'off' });
-
 test('Dev sign-in diagnostic reports only a fixed outcome', () => {
+  const cognitoOrigin = 'https://app-auth-dev.recruiterreply.com';
   const origin = 'https://dev.recruiterreply.com';
   const login = new URL('/login?state=synthetic-private-value', cognitoOrigin);
   expect(classifyFailure(login, origin, 'credentialError')).toBe('cognito-credential-error-shown');
@@ -47,81 +22,55 @@ test('Dev sign-in diagnostic reports only a fixed outcome', () => {
 });
 
 test.describe('deployed Dev authenticated smoke', () => {
-  test.skip(!baseUrl || !email || !password || !oidcToken, 'Dev smoke credentials are not configured');
+  test.skip(!devSmokeConfigured, 'Dev smoke credentials are not configured');
+  // Run in order in one worker, so the suite signs in once.
+  test.describe.configure({ mode: 'default', timeout: 60000 });
 
-  test('authenticates with cookies and exercises the deployed API', async ({ page }) => {
-    const origin = new URL(baseUrl!).origin;
-    await page.route('**/*', async (route) => {
-      const requestUrl = new URL(route.request().url());
-      if (requestUrl.origin !== origin) {
-        await route.continue();
-        return;
-      }
-      await route.continue({ headers: { ...route.request().headers(), 'x-rr-ci-oidc-token': oidcToken! } });
-    });
+  test('the Dev gate alone does not sign in to the app', async ({ gateOnlyPage: page }) => {
+    await openDevPage(page, '/login');
+    expect((await getFromApi(page, '/api/auth/me')).status).toBe(401);
+    expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(401);
+  });
 
-    const login = await page.goto('/login');
-    const loginUrl = new URL(page.url());
-    expect(loginUrl.origin === origin && loginUrl.pathname === '/login',
-      'Dev browser did not reach the application login route').toBe(true);
-    expect(login?.status(), 'Dev application login returned an unexpected HTTP status').toBe(200);
-    await page.getByRole('button', { name: 'Continue with email' }).click({ timeout: 10000 });
-    await page.waitForURL((url) => url.origin === cognitoOrigin
-      && url.pathname === '/login', { timeout: 10000 }).catch(() => {
-      throw new Error('Dev browser did not reach the approved app sign-in host');
-    });
-    await page.getByLabel(/username|email/i).fill(email!);
-    await page.getByLabel('Password', { exact: true }).fill(password!);
-    await page.getByRole('button', { name: /sign in|login/i }).click();
+  test('dashboard loads for the signed-in account', async ({ devPage: page }) => {
+    await openDevPage(page, '/dashboard');
+    await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();
+    const me = await getFromApi(page, '/api/auth/me');
+    expect(me.status).toBe(200);
+    const signedInEmail = (me.body as { email?: string } | null)?.email?.toLowerCase();
+    expect(signedInEmail === smokeEmail, 'The app session does not belong to the smoke account').toBe(true);
+  });
 
-    try {
-      await page.waitForURL((url) => url.origin === origin && /^\/(?:dashboard|home)\/?$/.test(url.pathname),
-        { timeout: 10000 });
-    } catch {
-      let outcome = 'browser-outcome-unavailable';
-      try {
-        const url = new URL(page.url());
-        let signal: keyof typeof failureSignals | undefined;
-        if (url.origin === cognitoOrigin) {
-          for (const key of ['credentialError', 'throttled', 'challenge'] as const) {
-            if (await page.getByText(failureSignals[key]).and(page.locator(':visible')).first().isVisible()) {
-              signal = key;
-              break;
-            }
-          }
-        }
-        outcome = classifyFailure(url, origin, signal);
-      } catch {
-        // Never report the diagnostic error, which could include page data.
-      }
-      throw new Error(`Dev application sign-in did not reach the dashboard: ${outcome}`);
-    }
-    // The OIDC header is only an edge bootstrap credential. Remove it after
-    // Cognito completes so the remaining checks prove the BFF cookie works.
-    await page.unroute('**/*');
-    await page.goto('/dashboard');
-    const me = await page.request.get(`${origin}/api/auth/me`);
-    expect(me.ok()).toBeTruthy();
-
-    await page.goto('/analyze');
+  test('analyze returns results', async ({ devPage: page }) => {
+    await openDevPage(page, '/analyze');
     await page.getByLabel('Recruiter message input').fill('Dev smoke recruiter message');
-    await page.getByRole('button', { name: /Analyze Message/ }).click();
+    await submitToApi(page, /Analyze Message/, '/api/analyze-recruiter-message');
     await expect(page.getByRole('heading', { name: /Analysis Results/ })).toBeVisible();
     // The app requests its CSRF cookie just before the first mutation, not at sign-in.
-    expect((await page.context().cookies(origin)).some((cookie) => cookie.name === '__Host-rr_csrf'),
+    expect((await page.context().cookies()).some((cookie) => cookie.name === '__Host-rr_csrf'),
       'The first mutation did not establish the CSRF cookie').toBe(true);
+  });
 
-    await page.goto('/reply');
+  test('reply returns a draft', async ({ devPage: page }) => {
+    await openDevPage(page, '/reply');
     await page.getByLabel('Recruiter message', { exact: true }).fill('Dev smoke recruiter message');
-    await page.getByRole('button', { name: /Generate Reply/ }).click();
+    await submitToApi(page, /Generate Reply/, '/api/generate-reply');
     await expect(page.getByRole('heading', { name: /Generated Reply/ })).toBeVisible();
+  });
 
-    await page.goto('/compare');
+  test('compare returns a recommendation', async ({ devPage: page }) => {
+    await openDevPage(page, '/compare');
     await page.getByPlaceholder('Company name').nth(0).fill('Smoke One');
     await page.getByPlaceholder('150000').nth(0).fill('160000');
     await page.getByPlaceholder('Company name').nth(1).fill('Smoke Two');
     await page.getByPlaceholder('150000').nth(1).fill('150000');
-    await page.getByRole('button', { name: 'Compare Offers' }).click();
+    await submitToApi(page, 'Compare Offers', '/api/compare-offers');
     await expect(page.getByRole('heading', { name: /Comparison Results/ })).toBeVisible();
+  });
+
+  test('API documentation loads', async ({ devPage: page }) => {
+    await openDevPage(page, '/api/swagger/index.html');
+    await expect(page.getByRole('heading', { name: /RecruiterReply/ }).first()).toBeVisible();
+    expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(200);
   });
 });

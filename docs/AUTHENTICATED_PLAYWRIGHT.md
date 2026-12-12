@@ -79,7 +79,7 @@ live policies remain in force before credentialed acceptance.
 
 The existing `PLAYWRIGHT_USERNAME` and `PLAYWRIGHT_PASSWORD` secrets are used only for the perimeter gate. The `PLAYWRIGHT_APP_*` secrets are required for the separate application login. Google is never used by the perimeter setup.
 
-The post-deployment Dev browser smoke (`tests/e2e/dev-authenticated.spec.ts`, run by `promote.yml`) signs in only to the application. It uses the Dev Environment secrets `DEV_SMOKE_EMAIL` and `DEV_SMOKE_PASSWORD`, which belong to a dedicated user in the `recruiterreply-dev-application` Cognito pool. Perimeter credentials do not work there because the two pools are separate. To rotate the password, set a new permanent one for that user in Cognito and update `DEV_SMOKE_PASSWORD`.
+The post-deployment Dev browser smoke (`tests/e2e/dev-authenticated.spec.ts`, run by `promote.yml`) signs in only to the application. CI sends its short-lived OIDC header on every request to pass the Dev gate; the gate removes it before the app sees the request, and a separate test proves that the header alone does not sign in to the app. It uses the Dev Environment secrets `DEV_SMOKE_EMAIL` and `DEV_SMOKE_PASSWORD`, which belong to a dedicated user in the `recruiterreply-dev-application` Cognito pool. Perimeter credentials do not work there because the two pools are separate. To rotate the password, set a new permanent one for that user in Cognito and update `DEV_SMOKE_PASSWORD`.
 
 This means a successful perimeter redirect alone is not an authenticated application test: the setup must complete the second application sign-in before the tools, refresh, deep-link, logout, and session-safety assertions run.
 
