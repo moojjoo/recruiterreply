@@ -102,12 +102,14 @@ test.describe('deployed Dev authenticated smoke', () => {
     await page.goto('/dashboard');
     const me = await page.request.get(`${origin}/api/auth/me`);
     expect(me.ok()).toBeTruthy();
-    expect(await page.evaluate(() => document.cookie.includes('__Host-rr_csrf='))).toBeTruthy();
 
     await page.goto('/analyze');
     await page.getByLabel('Recruiter message input').fill('Dev smoke recruiter message');
     await page.getByRole('button', { name: /Analyze Message/ }).click();
     await expect(page.getByRole('heading', { name: /Analysis Results/ })).toBeVisible();
+    // The app requests its CSRF cookie just before the first mutation, not at sign-in.
+    expect((await page.context().cookies(origin)).some((cookie) => cookie.name === '__Host-rr_csrf'),
+      'The first mutation did not establish the CSRF cookie').toBe(true);
 
     await page.goto('/reply');
     await page.getByLabel('Recruiter message', { exact: true }).fill('Dev smoke recruiter message');
