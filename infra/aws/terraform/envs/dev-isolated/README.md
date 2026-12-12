@@ -8,10 +8,10 @@ operation with its own authorization.
 
 ## Boundary of this patch
 
-- A unique account-pinned S3 state key, with lockfiles and encryption. This is
-  a distinct key in the **existing** state bucket, not a new bucket or proof of
-  IAM isolation. Do not initialize it remotely until the exact key and lock
-  ACLs are reviewed. Never reuse or migrate the existing `envs/dev` state:
+- A distinct S3 state key with encryption and lockfiles in the **existing**
+  state bucket. The S3 backend and AWS resource provider each pin their caller
+  account independently. That does not verify bucket ownership or IAM scope.
+  Do not initialize remotely until the exact state and lock permissions are reviewed. Never reuse or migrate the existing `envs/dev` state:
   that root owns the shared host including Production. No remote-state
   dependencies, imports or moves.
 - One VPC, one non-public subnet, and a security group with zero ingress and
@@ -46,10 +46,13 @@ provider state, plan JSON or credential values in CI artifacts or in this repo.
 
 ## Required before requesting real apply review
 
-1. Verify real state access with a read-only identity. Review a dedicated state
-   and lock key policy; deployment/start-stop identities must not access any
-   Terraform state. A separately scoped infrastructure identity can use the
-   approved state key only. Compare network inventory and pin an approved AMI.
+1. Verify the backend caller and S3 bucket owner independently using approved
+   read-only checks before remote initialization. Use only the default workspace
+   and never migrate state. Review the effective policy: infrastructure can
+   read/write the exact isolated state key and read/write/delete its `.tflock`
+   sibling, but cannot delete state or access shared state. Do not widen bucket
+   listing to enumerate other workspaces. Deployment/start-stop identities must
+   not access Terraform state. Compare network inventory and pin an approved AMI.
 2. Choose and cost a Dev-only egress/management design and a stable Dev origin.
    The shared IP must not be moved or serve as an automatic fallback. A
    changing public IP is not a stable origin. Compare ingress restricted to
