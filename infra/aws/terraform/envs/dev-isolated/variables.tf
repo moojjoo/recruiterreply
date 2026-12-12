@@ -1,6 +1,6 @@
 variable "foundation" {
   description = "Unreviewed foundation input stays null. A reviewed plan can specify a private /24, a pinned x86_64 AMI, and an initial capacity candidate."
-  type        = object({
+  type = object({
     vpc_cidr      = string
     ami_id        = string
     instance_type = string
