@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+// Never retain credentialed pages in screenshots, traces, or videos.
+// Playwright only accepts these options at the top level of a file.
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
+
 const baseUrl = process.env.DEV_SMOKE_BASE_URL;
 const email = process.env.DEV_SMOKE_EMAIL;
 const password = process.env.DEV_SMOKE_PASSWORD;
@@ -40,8 +44,6 @@ test('Dev sign-in diagnostic reports only a fixed outcome', () => {
 });
 
 test.describe('deployed Dev authenticated smoke', () => {
-  // Never retain credentialed pages in screenshots, traces, or videos.
-  test.use({ screenshot: 'off', trace: 'off', video: 'off' });
   test.skip(!baseUrl || !email || !password || !oidcToken, 'Dev smoke credentials are not configured');
 
   test('authenticates with cookies and exercises the deployed API', async ({ page }) => {
