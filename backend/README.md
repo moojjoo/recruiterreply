@@ -324,7 +324,7 @@ Solution:
 | POST   | `/api/analyze-recruiter-message` | AnalysisController.AnalyzeRecruiterMessage |
 | POST   | `/api/generate-reply`            | ReplyController.GenerateReply              |
 | POST   | `/api/compare-offers`            | ComparisonController.CompareOffers         |
-| GET    | `/api/swagger`                   | Authenticated, read-only Swagger UI (explicit Dev/Test opt-in) |
+| GET    | `/api/swagger`                   | Authenticated, read-only Swagger UI (explicit Dev opt-in) |
 
 ## 🧪 Testing Endpoints
 

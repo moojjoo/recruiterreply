@@ -9,8 +9,7 @@ public static class ProtectedApiDocumentation
     public const string DocumentRoute = "/api/swagger/v1/swagger.json";
 
     public static bool IsEnabled(IHostEnvironment environment, IConfiguration configuration) =>
-        !environment.IsProduction()
-        && (environment.IsDevelopment() || environment.IsStaging())
+        environment.IsDevelopment()
         && configuration.GetValue<bool>("Swagger:Enabled");
 
     public static void UseProtectedApiDocumentationGuard(this IApplicationBuilder app) =>

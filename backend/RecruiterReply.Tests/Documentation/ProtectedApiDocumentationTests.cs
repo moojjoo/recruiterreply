@@ -32,12 +32,12 @@ public sealed class ProtectedApiDocumentationTests
     [Theory]
     [InlineData("Development", true, true)]
     [InlineData("Development", false, false)]
-    [InlineData("Staging", true, true)]
+    [InlineData("Staging", true, false)]
     [InlineData("Staging", false, false)]
     [InlineData("Production", true, false)]
     [InlineData("Production", false, false)]
     [InlineData("Preview", true, false)]
-    public void IsEnabled_RequiresExplicitSupportedNonProductionEnvironment(
+    public void IsEnabled_RequiresExplicitFlagInDevelopmentOnly(
         string environmentName, bool flag, bool expected)
     {
         var environment = new TestHostEnvironment { EnvironmentName = environmentName };
@@ -127,10 +127,10 @@ public sealed class ProtectedApiDocumentationTests
     }
 
     [Fact]
-    public async Task Staging_BffApplicationSessionCanLoadUiSpecificationAndAsset()
+    public async Task BffApplicationSessionCanLoadUiSpecificationAndAsset()
     {
         await using var host = await DocumentationHost.StartAsync(
-            Environments.Staging, enabled: true, legacyAuthEnabled: true, cognitoBffEnabled: true);
+            Environments.Development, enabled: true, legacyAuthEnabled: true, cognitoBffEnabled: true);
 
         Assert.Equal(HttpStatusCode.OK,
             (await host.SendAsync("/api/swagger/index.html", appAuthenticated: true, signOrigin: true)).StatusCode);
@@ -173,15 +173,20 @@ public sealed class ProtectedApiDocumentationTests
     }
 
     [Theory]
-    [InlineData("Development", false)]
-    [InlineData("Staging", false)]
-    [InlineData("Production", true)]
-    public async Task DisabledOrProduction_DocumentationReturnsNotFound(string environment, bool flag)
+    [InlineData("Development", false, "/api/swagger/index.html")]
+    [InlineData("Staging", false, "/api/swagger/index.html")]
+    [InlineData("Staging", true, "/api/swagger/index.html")]
+    [InlineData("Staging", true, "/api/swagger/v1/swagger.json")]
+    [InlineData("Staging", true, "/api/swagger/swagger-ui.css")]
+    [InlineData("Production", true, "/api/swagger/index.html")]
+    [InlineData("Production", true, "/api/swagger/v1/swagger.json")]
+    [InlineData("Production", true, "/api/swagger/swagger-ui.css")]
+    public async Task DisabledOrOutsideDevelopment_DocumentationReturnsNotFound(
+        string environment, bool flag, string path)
     {
         await using var host = await DocumentationHost.StartAsync(environment, flag);
 
-        var response = await host.SendAsync(
-            "/api/swagger/index.html", appAuthenticated: true, signOrigin: true);
+        var response = await host.SendAsync(path, appAuthenticated: true, signOrigin: true);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
