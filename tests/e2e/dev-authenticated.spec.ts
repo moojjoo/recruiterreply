@@ -27,6 +27,9 @@ function classifyFailure(url: URL, origin: string, signal?: keyof typeof failure
   return url.pathname === '/login' ? 'cognito-still-on-login' : 'cognito-other-screen';
 }
 
+// Never retain credentialed pages in screenshots, traces, or videos.
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
+
 test('Dev sign-in diagnostic reports only a fixed outcome', () => {
   const origin = 'https://dev.recruiterreply.com';
   const login = new URL('/login?state=synthetic-private-value', cognitoOrigin);
@@ -40,8 +43,6 @@ test('Dev sign-in diagnostic reports only a fixed outcome', () => {
 });
 
 test.describe('deployed Dev authenticated smoke', () => {
-  // Never retain credentialed pages in screenshots, traces, or videos.
-  test.use({ screenshot: 'off', trace: 'off', video: 'off' });
   test.skip(!baseUrl || !email || !password || !oidcToken, 'Dev smoke credentials are not configured');
 
   test('authenticates with cookies and exercises the deployed API', async ({ page }) => {
