@@ -24,6 +24,8 @@
     <PackageReference Include="Google.Apis.Gmail.v1" Version="1.78.0.4327" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <!-- Transitive via JwtBearer; pinned for GHSA-jhxf-6qff-p2jg until its dependency range is patched. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="Stripe.net" Version="48.5.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
