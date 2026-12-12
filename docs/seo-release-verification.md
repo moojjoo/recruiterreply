@@ -3,7 +3,7 @@
 The Search Console setup is already complete. This checklist is for engineering verification, not owner setup.
 
 ## Current scope
-The build prerenders all indexable public routes and auth routes, generates a dedicated noindex 404 page, and hydrates the same React route on the client. Built-artifact tests enforce unique route metadata, guide schemas and content length, sitemap membership, social-image dimensions, and a 350 KiB initial JavaScript budget.
+The build prerenders all indexable public routes and auth routes, generates a dedicated noindex 404 page, and hydrates the same React route on the client. Built-artifact tests enforce unique route metadata, guide schemas and content length, sitemap membership, social-image dimensions, and a 420 KiB startup JavaScript budget covering the entry script and all preloaded chunks.
 
 ## Required release checks
 - `npm ci && npm run lint && npm run build && npm run test:seo` in frontend

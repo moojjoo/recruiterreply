@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const dist = new URL('../dist/', import.meta.url);
@@ -85,9 +85,17 @@ for (const path of guidePaths) assert.ok(llms.includes(canonicalFor(path)), `llm
 const catalog = JSON.parse(readFileSync(new URL('ai-catalog.json', dist), 'utf8'));
 assert.deepEqual(catalog.publicPages.sort(), guidePaths.map(canonicalFor).sort(), 'AI catalog links canonical guides');
 
-const entryBundles = readdirSync(new URL('assets/', dist)).filter((name) => /^index-.*\.js$/.test(name));
-assert.equal(entryBundles.length, 1, 'one initial JavaScript entry bundle');
-const entryBytes = readFileSync(new URL(`assets/${entryBundles[0]}`, dist)).byteLength;
-assert.ok(entryBytes <= 350 * 1024, `initial JavaScript bundle stays within 350 KiB budget (actual ${entryBytes} bytes)`);
+// Count every script the browser fetches at startup, so the result does not
+// depend on how the bundler splits chunks.
+const assetScripts = (tagPattern, attribute) => [...home.matchAll(tagPattern)]
+  .map(([tag]) => new RegExp(`\\s${attribute}="/(assets/[^"]+\\.js)"`).exec(tag)?.[1])
+  .filter(Boolean);
+const entryScripts = assetScripts(/<script\b[^>]*>/g, 'src');
+assert.equal(entryScripts.length, 1, 'one initial JavaScript entry bundle');
+const preloadedScripts = assetScripts(/<link\b[^>]*\srel="modulepreload"[^>]*>/g, 'href');
+const startupScripts = new Set([...entryScripts, ...preloadedScripts]);
+const startupBytes = [...startupScripts].reduce((total, path) => total + readFileSync(new URL(path, dist)).byteLength, 0);
+assert.ok(startupBytes <= 420 * 1024, `startup JavaScript stays within 420 KiB budget (actual ${startupBytes} bytes in ${startupScripts.size} files)`);
+console.log(`Startup JavaScript: ${startupBytes} bytes in ${startupScripts.size} files (budget ${420 * 1024})`);
 
 console.log('Route metadata, prerendering, guides, social image, sitemap, and bundle budget checks passed');
