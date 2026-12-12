@@ -2,11 +2,12 @@ terraform {
   required_version = ">= 1.10.0, < 2.0.0"
 
   backend "s3" {
-    bucket       = "recruiterreply-terraform-state-178522450316"
-    key          = "recruiterreply/isolated-dev/foundation.tfstate"
-    region       = "us-east-1"
-    use_lockfile = true
-    encrypt      = true
+    bucket              = "recruiterreply-terraform-state-178522450316"
+    key                 = "recruiterreply/isolated-dev/foundation.tfstate"
+    region              = "us-east-1"
+    use_lockfile        = true
+    encrypt             = true
+    allowed_account_ids = ["178522450316"]
   }
 
   required_providers {
