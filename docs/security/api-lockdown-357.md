@@ -14,7 +14,7 @@ Require JWT authentication for all deep health probes (db, apis, gmail, crud), i
 ## Remaining blocking work before closing #357
 - Inventory live DNS, CloudFront, EC2 IPs, security groups, nginx, Docker port publishing, IAM, database exposure for each environment using **read-only** AWS evidence.
 - Audit all controllers/actions and ownership/tenant authorization; establish route-by-route public/auth/admin/internal matrix; fix IDOR and any missing authorization.
-- Verify the #719 protected Dev/Test documentation route after deployment; ensure diagnostics remain internal-only rather than merely JWT-authenticated where appropriate.
+- Verify the #719 protected Dev documentation route after deployment; ensure diagnostics remain internal-only rather than merely JWT-authenticated where appropriate.
 - Restrict direct-origin and alternate-port bypass. Dev/Test require an independent API access control, coordinated with incomplete Cognito frontend gateway #356.
 - Add integration tests for anonymous/authorized probes, cross-account isolation, forged webhooks, rate limiting, and origin bypass.
 - Validate production login/signup/reset/Stripe webhooks, Dev and Test end-to-end; review Terraform plans, rollback, and explicit approvals before promotion.
@@ -32,7 +32,7 @@ complete.
 
 Issue #719 moves the only supported UI and schema paths under `/api/swagger`,
 after the existing private-origin and application-authentication middleware.
-It requires an explicit flag in Development or Staging and remains hard-off in
+It requires an explicit flag in Development and remains hard-off in Staging and
 Production. `/swagger`, `/openapi`, and `/api/openapi` aliases are rejected.
 The UI uses a relative same-origin schema URL and disables all submit methods,
 so documentation does not bypass existing API authorization or BFF CSRF.
@@ -41,8 +41,7 @@ Automated coverage verifies the environment/flag matrix, UI, JSON, assets,
 aliases, missing/invalid origin signatures, anonymous and perimeter-only
 sessions, authenticated application sessions, and a representative protected
 API endpoint. This is not a route-by-route authorization audit of every API.
-Dev and separately approved Test deployment evidence remain required before
-#719 can close.
+Dev deployment evidence remains required before #719 can close.
 
 ## Rollout warning
 Existing anonymous consumers of deep diagnostics will receive HTTP 401. Confirm deployment health checks use only the lightweight public health endpoints before approving a rollout.

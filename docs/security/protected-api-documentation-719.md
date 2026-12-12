@@ -1,12 +1,13 @@
-# Protected Dev/Test API documentation (#719)
+# Protected Dev API documentation (#719)
 
 ## Supported route and environments
 
 - UI: `/api/swagger`
 - OpenAPI JSON: `/api/swagger/v1/swagger.json`
-- Environments: Development (Dev) and Staging (Test) only
+- Environment: Development (Dev) only
 - Configuration: `Swagger:Enabled=true` must be explicit
-- Production: hard-disabled by source policy even if the flag is present
+- Staging (Test) and Production: hard-disabled by source policy even if the flag
+  is present
 
 The route uses the existing HTTPS `/api/*` behavior. It does not add a port,
 listener, ingress rule, firewall exception, IAM permission, or alternate API
@@ -45,28 +46,29 @@ rejected earlier with 403.
 
 ## Configuration
 
-`infra/aws/docker-compose.multi-env.yml` opts in only the Dev and Test backend
-services:
+`infra/aws/docker-compose.multi-env.yml` opts in only the Dev backend
+service:
 
 ```text
 Swagger__Enabled: "true"
 ```
 
-The Production service is unchanged and the source environment check prevents
-configuration-only activation there.
+The Test and Production services do not set the flag, and the source environment
+check prevents configuration-only activation there.
 
 ## Verification scope
 
 Automated integration coverage exercises:
 
-- flag-on/off behavior in Development and Staging;
-- Production and unknown-environment hard-off behavior;
+- flag-on/off behavior in Development;
+- Staging, Production and unknown-environment hard-off behavior, including the
+  UI, JSON and a static asset with the flag set;
 - UI HTML, relative schema configuration, JSON, and a static UI asset;
 - missing and invalid origin signatures;
 - anonymous, perimeter-only, and authenticated application requests;
 - the real application selector in all four legacy/BFF flag combinations,
   with a provisioning spy proving the Edge handler is never invoked;
-- positive Staging UI, JSON, and asset requests using a BFF application
+- positive Development UI, JSON, and asset requests using a BFF application
   session, plus explicit-bearer access in legacy non-BFF mode;
 - `/swagger`, `/openapi`, and `/api/openapi` aliases;
 - representative authorization on `/api/sample`;
@@ -78,14 +80,13 @@ endpoint has completed a route-by-route authorization or ownership audit.
 Existing API authorization, CSRF, and domain-specific tests remain the source
 of evidence for those behaviors.
 
-Deployed Dev/Test BFF enablement and browser behavior are post-deployment
+Deployed Dev BFF enablement and browser behavior are post-deployment
 verification items. Source tests do not establish the live runtime flags.
 
 ## Rollout and rollback
 
-Use the existing immutable build and environment promotion workflows. Verify
-Dev first, then use the separately owner-gated Test promotion. Record the
-deployed SHA and backend digest. Production is outside this rollout.
+Use the existing immutable build and Dev deployment workflow. Record the
+deployed SHA and backend digest. Test and Production are outside this rollout.
 
 Rollback uses the prior approved backend artifact/configuration. No migration
 or data rollback is involved.

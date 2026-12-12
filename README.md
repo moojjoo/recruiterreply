@@ -103,7 +103,7 @@ npx playwright test
 
 ## API overview
 
-When explicitly enabled in Development or Staging, the authenticated read-only API reference is served at `/api/swagger`. Production never serves it. Main API areas are:
+When explicitly enabled in Development, the authenticated read-only API reference is served at `/api/swagger`. Staging and Production never serve it. Main API areas are:
 
 | Area | Routes |
 | --- | --- |
