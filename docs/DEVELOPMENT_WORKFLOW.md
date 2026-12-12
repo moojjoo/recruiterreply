@@ -23,6 +23,17 @@
 - Pushes to `main` run `verify`, then `build`, then `deploy-dev`.
 - Manual dispatch runs `verify` on any branch, but runs `build` and `deploy-dev` only when dispatched on `main`.
 
+## Dev feature checks
+
+Every new or changed user-facing feature needs an automated Playwright check against the deployed Dev site, in the same PR as the feature.
+
+- Add a test to `tests/e2e/dev-authenticated.spec.ts`. Use the `devPage` fixture, which is already signed in to the app, and the helpers in `tests/support/devSmoke.ts`.
+- Cover the main path: open the page, do the action, require the API call to succeed, and check that the result is visible. Keep edge cases in the mocked suite, which runs on every PR.
+- Use synthetic data only. Do not print page content, credentials or account details in failure messages.
+- If a feature cannot be checked this way, say why in the PR.
+
+The suite runs after each Dev deployment, not on the PR itself. Until it passes, the release is not reported as Dev-ready and its issues are not reconciled. Each run uses the smoke account's monthly plan allowance, so that account needs a plan that covers the number of deployments.
+
 ## Feature-log priority and execution queue
 
 GitHub Issues remain the feature log, while the linked **RecruiterReply MVP** GitHub Project (Project 2) is the authoritative active execution queue. The `Next Up` view is filtered to open Todo items and excludes Blocked items. Use the Project's `Priority` and numeric `Execution rank` fields to order eligible work; sort by Priority and then Execution rank in the Project UI. Historical `order:NN` labels may remain on older closed work for audit history, but they are not required, authoritative, or valid for new work.

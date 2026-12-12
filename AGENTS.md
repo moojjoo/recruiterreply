@@ -182,6 +182,7 @@ cd frontend && npm run build
 - **Commits**: Use conventional commits (see `/commit-msg` skill for generating messages)
 - **Before Push**: Run `/code-review` to check for console.log, hardcoded values, etc.
 - **Changelog**: Every PR must either add an entry under Unreleased in `CHANGELOG.md` (user-facing changes) or include exactly one `Changelog: N/A — <specific reason>` line in its description (internal-only changes). The `verify` check fails otherwise.
+- **Dev feature check**: Every new or changed user-facing feature must add or update a test in `tests/e2e/dev-authenticated.spec.ts` in the same PR. See [Dev feature checks](docs/DEVELOPMENT_WORKFLOW.md#dev-feature-checks).
 - **Secret Scan**: Always check for API keys before pushing (see user memory: git.md)
 
 ---
