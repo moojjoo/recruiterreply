@@ -88,11 +88,11 @@ assert.deepEqual(catalog.publicPages.sort(), guidePaths.map(canonicalFor).sort()
 // Count every script the browser fetches at startup, so the result does not
 // depend on how the bundler splits chunks.
 const assetScripts = (tagPattern, attribute) => [...home.matchAll(tagPattern)]
-  .map(([tag]) => new RegExp(`\\s${attribute}="/(assets/[^"]+\\.js)"`).exec(tag)?.[1])
+  .map(([tag]) => new RegExp(`\\s${attribute}="/(assets/[^"]+\\.js)"`, 'i').exec(tag)?.[1])
   .filter(Boolean);
-const entryScripts = assetScripts(/<script\b[^>]*>/g, 'src');
+const entryScripts = assetScripts(/<script\b[^>]*>/gi, 'src');
 assert.equal(entryScripts.length, 1, 'one initial JavaScript entry bundle');
-const preloadedScripts = assetScripts(/<link\b[^>]*\srel="modulepreload"[^>]*>/g, 'href');
+const preloadedScripts = assetScripts(/<link\b[^>]*\srel="modulepreload"[^>]*>/gi, 'href');
 const startupScripts = new Set([...entryScripts, ...preloadedScripts]);
 const startupBytes = [...startupScripts].reduce((total, path) => total + readFileSync(new URL(path, dist)).byteLength, 0);
 assert.ok(startupBytes <= 420 * 1024, `startup JavaScript stays within 420 KiB budget (actual ${startupBytes} bytes in ${startupScripts.size} files)`);
