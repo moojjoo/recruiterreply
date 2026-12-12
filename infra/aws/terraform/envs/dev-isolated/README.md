@@ -1,0 +1,91 @@
+# RR-831: isolated Dev foundation proposal
+
+**Review only. Do not apply this root.** It describes a disconnected host, not
+a usable Dev environment. The default input is null and declares zero AWS
+resources on new, empty state. Do not set the input back to null as a shutdown
+mechanism; that would request destruction. Stop/start is a later, instance-only
+operation with its own authorization.
+
+## Boundary of this patch
+
+- A unique account-pinned S3 state key, with lockfiles and encryption. This is
+  a distinct key in the **existing** state bucket, not a new bucket or proof of
+  IAM isolation. Do not initialize it remotely until the exact key and lock
+  ACLs are reviewed. Never reuse or migrate the existing `envs/dev` state:
+  that root owns the shared host including Production. No remote-state
+  dependencies, imports or moves.
+- One VPC, one non-public subnet, and a security group with zero ingress and
+  egress. No Internet gateway, NAT, endpoint, peering, public IP, DNS or
+  CloudFront change. No SSH, instance role, provisioning script or deployment
+  controller. There is intentionally no route to the candidate or the shared
+  databases.
+- One x86_64 t3 candidate with encrypted 10 GiB gp3 root storage and a
+  separate encrypted 20 GiB gp3 data volume protected against destruction.
+  Validate the chosen trusted AMI fits the root disk before approving the real
+  plan. The data disk is attached but **not** formatted or mounted. There is
+  no PostgreSQL instance, application, identity pool or real data here.
+
+## Validate without AWS
+
+From this directory in the repository's supported shell, using the checked-in
+AWS provider lock (local provider installation may need network):
+
+```sh
+terraform fmt -check -recursive
+terraform init -backend=false -lockfile=readonly
+terraform validate
+terraform test
+```
+
+Every test run declares `command = plan` and uses Terraform's mocked AWS
+provider. The enabled fixture uses a fictional AMI ID, not a deployment
+parameter. Run from a fresh checkout rather than from an already initialized
+remote backend. This verifies intended plan shape, not actual AWS topology,
+availability, permissions, detach/restart, database or capacity. Do not put
+provider state, plan JSON or credential values in CI artifacts or in this repo.
+
+## Required before requesting real apply review
+
+1. Verify real state access with a read-only identity. Review a dedicated state
+   and lock key policy; deployment/start-stop identities must not access any
+   Terraform state. A separately scoped infrastructure identity can use the
+   approved state key only. Compare network inventory and pin an approved AMI.
+2. Choose and cost a Dev-only egress/management design and a stable Dev origin.
+   The shared IP must not be moved or serve as an automatic fallback. A
+   changing public IP is not a stable origin. Compare ingress restricted to
+   the approved private-origin contract and secure host access, including
+   prerequisites for SSM, ECR and Secrets Manager. No open SSH or database
+   ports. Do not assume NAT/interface endpoints are free when compute stops.
+3. Define a Dev-only profile restricted to exact Dev secret and session
+   resources, read-only image access, and Dev-specific logs/backups as required.
+   No broad managed policy or permissions passed from the existing shared
+   instance. Distinguish host identity from Dev deployment and start/stop
+   identity. Pin lifecycle operations to the candidate instance, never the
+   shared host; verify actual Dev grants cannot mutate Production using
+   authorized IAM policy inspection/simulation.
+4. Define a reviewed bootstrap that mounts the dedicated data disk by stable
+   identity, fails closed if the expected mount is missing, and runs
+   PostgreSQL with separate bootstrap/application roles and synthetic data.
+   No shared PostgreSQL superuser, Production restores, public database
+   listener or secret value in Terraform. Validate persistence on stop/start
+   and prove restore from a Dev-only backup. Bind manual lifecycle handling to
+   the same lock as deployment; add idle stop only after pilot recovery, active
+   test protection and a timed override are verified.
+5. Produce a redacted plan summary, exact SHA and saved-plan integrity evidence
+   through the approved review path. The first live apply must be create-only
+   against verified empty isolated state, with no existing state or routing
+   changes. A temporary private Dev endpoint must pass health, containment
+   and repeat stop/start checks independently; separately approve any current
+   Dev route cutover and keep the old Dev path for a controlled rollback.
+
+At 40 of 730 hours/month, the modeled foundation before all unselected services
+is approximately $3.24/month for t3.small or $4.07/month for t3.medium (30
+GiB gp3 storage plus Linux compute at the referenced rates). A future active-only
+public IPv4 would add about $0.20/month; a retained one about $3.65/month.
+These are comparisons, not an approved quote or the complete runtime price.
+Validate load, RAM and database headroom; do not substitute a smaller Production
+instance based on average CPU alone.
+
+See [EC2 rates](https://aws.amazon.com/ec2/instance-types/t3/),
+[EBS rates](https://aws.amazon.com/ebs/general-purpose/) and
+[IPv4 rates](https://aws.amazon.com/vpc/pricing/).
