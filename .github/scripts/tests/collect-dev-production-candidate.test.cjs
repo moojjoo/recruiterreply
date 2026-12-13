@@ -83,6 +83,15 @@ test('accepts the current accepted release and passes over its own acceptance re
   assert.equal(w.calls.filter(call => call.startsWith('deployments?')).length, 2, 'must re-read deployments');
 });
 
+test('accepts a fresh passing acceptance run after a rerun or failure', async () => {
+  const w = world();
+  Object.assign(w.runs[2], {run_attempt: 2, conclusion: 'failure'});
+  w.addRun(4, ACCEPTANCE, 12);
+  w.addDeployment(106, 4, 'test', 13);
+  w.addArtifact(41, 4, acceptanceArtifact, w.documents[21]);
+  assert.equal((await collectCandidate(apiFor(w), sha)).acceptanceRunId, 4);
+});
+
 const newerBuild = (w, state, extra = {}) => {
   w.addRun(3, '.github/workflows/build.yml', 20, {head_sha: newer, ...extra});
   if (state) w.addDeployment(103, 3, 'deploy-dev / promote', 21, state);
