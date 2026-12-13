@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const {assessBuildRun} = require('./exact-release-acceptance.cjs');
 const shaPattern = /^[a-f0-9]{40}$/;
 
-// The future caller must resolve the latest Dev deployment and latest status
-// without skipping pending/failed deployments, using fresh GitHub API data.
+// collect-dev-production-candidate.cjs resolves the latest Dev deployment and
+// status from fresh GitHub API data, without skipping pending/failed ones.
 // This module verifies evidence only and never deploys.
 function verifyCandidate({expectedSha, repoId, deployment, status, manifest, build, release,
   run, artifact, outcome}) {
