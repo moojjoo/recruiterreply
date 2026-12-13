@@ -33,7 +33,9 @@ services:
       ASPNETCORE_URLS: http://0.0.0.0:5000
       AWS_REGION: us-east-1
       AWS_SECRETS_MANAGER_SECRET_NAME: recruiterreply/dev/backend-app-secrets
-      LEGACY_AUTH_ENABLED: "true"
+      # Dev signs in only through the Cognito BFF. Legacy password and Google
+      # JWT routes return 410.
+      LEGACY_AUTH_ENABLED: "false"
       # Set OPENAI_PROVIDER_DEV=deterministic only in the protected Dev smoke
       # environment. Normal Dev users retain the live provider by default.
       OpenAI__Provider: ${OPENAI_PROVIDER_DEV:-openai}

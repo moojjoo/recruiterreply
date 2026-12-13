@@ -3,9 +3,13 @@
 RecruiterReply's active Dev/Test authentication path uses the Cognito BFF. The
 application BFF identity authority is separate from the Dev/Test perimeter
 Cognito pool; perimeter credentials are never used as application credentials.
-frontend must start Google through `/api/auth/cognito/start?provider=Google`;
-the legacy `/api/auth/google/*` JWT flow is not the deployed private-environment
-login path.
+The frontend must start Google through `/api/auth/cognito/start?provider=Google`.
+
+The legacy `/api/auth/google/*` JWT routes return 410 wherever the BFF is enabled
+and fully configured, even if `LegacyAuth:Enabled` is true. Dev also sets
+`LEGACY_AUTH_ENABLED: "false"` in `infra/aws/docker-compose.multi-env.yml`, which
+retires `/api/auth/login` and `/api/auth/register` as well. The BFF is not enabled in
+Production, so legacy sign-in keeps working there.
 
 ## Cognito configuration
 
@@ -54,10 +58,53 @@ alone never link accounts, and sessions for the replaced subject are rejected.
 
 ## Validation
 
-1. Confirm the target Cognito app client lists `COGNITO` and `Google`.
-2. Confirm the Google app callback exactly matches the Cognito
-   `oauth2/idpresponse` URL.
-3. Start Google from both `/login` and `/register` in Dev.
-4. Verify the callback creates only the RecruiterReply session cookie and
-   returns to `/dashboard`.
-5. Verify email login, logout, invalid state, and same-email account behavior.
+Three checks cover different things. None of them replaces another.
+
+| Check | What it proves | When it runs |
+| --- | --- | --- |
+| Synthetic tests: `CognitoGoogleSessionFlowTests` and `tests/e2e/google-signin-check.spec.ts` | New and returning sign-in, same-email refusal, app-only logout, and no token in the browser, against a synthetic provider | Every PR |
+| Dev configuration: `tests/e2e/dev-authenticated.spec.ts` | The deployed app selects Google or email in Cognito, and the legacy Google routes return 410 | After each Dev deployment |
+| Live Google sign-in: `scripts/dev-google-signin-check.cjs` | A real Google account signs in on the deployed release | When a person runs it |
+
+Before the first live check, confirm that the Dev Cognito app client lists `COGNITO`
+and `Google`, and that the Google app callback exactly matches the Cognito
+`oauth2/idpresponse` URL.
+
+### Run the live Google check on Dev
+
+You need a Google account used only for testing, with no account in Dev under the same
+email unless that account was created through Google. You also need Dev gate access and a
+computer with Chrome. Plan for 10 minutes, with no Dev deployment running.
+
+1. In the repository, run `npm ci`.
+2. Run `read -r DEV_GOOGLE_TEST_EMAIL && export DEV_GOOGLE_TEST_EMAIL`, then type the
+   test account's email. This keeps it out of shell history.
+3. Run `node scripts/dev-google-signin-check.cjs`. A Chrome window opens with no saved
+   sign-ins. For Edge, add `--channel=msedge`.
+4. In that window, complete the Dev gate sign-in.
+5. The script clicks **Continue with Google**. Complete the Google sign-in, consent, and
+   any security challenge yourself.
+6. The script checks the session, logs out of the app, and clicks **Continue with
+   Google** again. Complete any Google pages that appear.
+7. Copy the one-line result into the issue. It contains only the release SHA, outcome,
+   phase, and reason.
+
+| Outcome | Meaning |
+| --- | --- |
+| `pass` | First sign-in, app-only logout, and return sign-in all worked on that release |
+| `fail` | The app, Cognito, or Google configuration did not behave as required; see `phase` and `reason` |
+| `not-run` | No conclusion. For example, nobody completed the Google pages, or the release changed |
+
+Google can refuse a browser that a script opened. The result is then `not-run` with
+`google-refused-this-browser`. Do not change browser settings to get past it. Do these
+steps by hand in an ordinary private window instead, and record them in the issue as a
+manual check with the release SHA:
+
+1. Sign in to the Dev gate, then select **Continue with Google** on `/login`. The
+   dashboard opens with the test account's name.
+2. In the browser's developer tools, confirm that Local storage has no `authToken` and
+   that `__Host-rr_session` is marked HttpOnly and Secure.
+3. Select **Logout**. The login page opens without asking for the Dev gate again.
+4. Select **Continue with Google** again. The same account opens.
+
+Close the window when you finish. Do not save screenshots, traces, or browser storage.

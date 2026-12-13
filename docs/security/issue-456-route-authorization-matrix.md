@@ -14,8 +14,8 @@ remain listed here.
 | `/api/health` | GET | Public load-balancer health check through the API prefix. | Static response only. |
 | `/api/auth/register` | POST | Legacy registration during the migration window. | Input validation and duplicate checks; replace with BFF registration before legacy retirement. |
 | `/api/auth/login` | POST | Legacy login during the migration window. | Password validation and rate limiting must be added before production cutover. |
-| `/api/auth/google/start` | GET | Starts the legacy Google authorization flow. | Redirect URL is server-generated. |
-| `/api/auth/google/callback` | GET | Completes the legacy Google authorization flow. | OAuth provider callback; replace with the BFF callback. |
+| `/api/auth/google/start` | GET | Starts the legacy Google authorization flow. | Redirect URL is server-generated. Returns 410 where the Cognito BFF is ready. |
+| `/api/auth/google/callback` | GET | Completes the legacy Google authorization flow. | OAuth provider callback. Returns 410 where the Cognito BFF is ready. |
 | `/api/auth/password-recovery/request` | POST | Starts account recovery. | Neutral response and password-recovery rate limit. |
 | `/api/auth/password-recovery/complete` | POST | Completes account recovery. | One-time credential, expiry, attempt limit, and password validation. |
 | `/api/billing/webhook` | POST | Stripe server-to-server webhook. | Stripe signature verification and replay/provider handling; not browser authentication. When private API origin signing is enabled for Dev/Test, this exact route bypasses the edge-origin header because Stripe cannot supply it; the application Stripe signature check remains mandatory. |

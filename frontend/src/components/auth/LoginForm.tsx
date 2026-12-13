@@ -9,6 +9,13 @@ import { authService } from "../../services/api/authService";
 import { trackProductEvent } from "../../utils/productAnalytics";
 import { isCookieAuthEnabled } from "../../services/authMode";
 
+// Fixed messages for the error codes the sign-in callbacks put in the URL. They say the
+// same thing for every cause, so they never reveal whether an account exists.
+const callbackErrors = new Map([
+  ["google_auth_failed", "Google sign-in could not be completed. Please try again."],
+  ["cognito_auth_failed", "Sign-in could not be completed. Please try again. If you already have an account, use the sign-in option you created it with."],
+]);
+
 export const LoginForm: React.FC = () => {
   const cookieAuthEnabled = isCookieAuthEnabled();
   const [email, setEmail] = useState("");
@@ -19,12 +26,11 @@ export const LoginForm: React.FC = () => {
   const { login } = useAuth();
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
-  const googleAuthFailed = searchParams.get("error") === "google_auth_failed";
-  const googleAuthError = "Google sign-in could not be completed. Please try again.";
+  const callbackError = callbackErrors.get(searchParams.get("error") ?? "");
 
   useEffect(() => {
-    if (googleAuthFailed) showToast(googleAuthError, "error", 0);
-  }, [googleAuthFailed, showToast]);
+    if (callbackError) showToast(callbackError, "error", 0);
+  }, [callbackError, showToast]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,9 +92,9 @@ export const LoginForm: React.FC = () => {
     return (
       <Card elevated>
         <h2 className="text-2xl font-bold mb-6">Login</h2>
-        {(formError || googleAuthFailed) && (
+        {(formError || callbackError) && (
           <p role="status" aria-live="assertive" className="error-text">
-            {formError || googleAuthError}
+            {formError || callbackError}
           </p>
         )}
         <p className="text-gray-600 mb-6">
@@ -110,9 +116,9 @@ export const LoginForm: React.FC = () => {
     <Card elevated>
       <h2 className="text-2xl font-bold mb-6">Login</h2>
       <form onSubmit={handleSubmit} className="space-y-4">
-        {(formError || googleAuthFailed) && (
+        {(formError || callbackError) && (
           <p role="status" aria-live="assertive" className="error-text">
-            {formError || googleAuthError}
+            {formError || callbackError}
           </p>
         )}
         <Input
