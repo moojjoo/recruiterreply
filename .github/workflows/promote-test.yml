@@ -9,7 +9,7 @@ on:
         type: string
 
 permissions:
-  actions: write
+  actions: read
   id-token: write
   contents: read
   deployments: read
@@ -102,3 +102,14 @@ jobs:
       robots_txt: |
         User-agent: *
         Disallow: /
+
+  dispatch-test-acceptance:
+    needs: [resolve-source, promote]
+    permissions:
+      actions: write
+    uses: ./.github/workflows/dispatch-lower-acceptance.yml
+    with:
+      environment: test
+      sha: ${{ needs.resolve-source.outputs.sha }}
+      already_deployed: ${{ needs.promote.outputs.already_deployed }}
+      backend_digest: ${{ needs.promote.outputs.backend_digest }}
