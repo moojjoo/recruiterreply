@@ -1,6 +1,6 @@
 # Career Agent: application proof review (#793)
 
-This first slice is a local policy with synthetic tests. No route, production or Dev
+The first slice is a local policy with synthetic tests. No route, production or Dev
 flag, database, billing, account connection, application submission, or real
 candidate document is introduced.
 
@@ -41,8 +41,56 @@ discovery, or submission in the preview. Changing the selected job or any
 review field invalidates the sample review. An employment gap only requires
 acknowledgment; no explanation is requested and it does not affect match rank.
 
-Before a deployed Dev pilot: implement a default-off server feature flag and
-server-side entitlement, and then connect candidate preferences and secure
-document intake, source-linked job matches, editable truthful drafts, and a
-review queue. Bind real approval to the exact reviewed packet and destination.
+Before a deployed Dev pilot: build the profile screen on the API below, and then
+connect candidate preferences and secure document intake, source-linked job
+matches, editable truthful drafts, and a review queue. Bind real approval to the exact reviewed packet and destination.
 Show status and a manual handoff where direct submission is not authorized.
+
+## Server flag, entitlement and candidate profile
+
+`/api/career-agent/profile` stores what a candidate agrees to give Career Agent.
+There is no screen for it yet.
+
+Two separate checks guard it, and both fail closed:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `CareerAgent:Enabled` | `false` | While off, every action answers 404 to signed-in users and 401 to others. |
+| `CareerAgent:PilotUserIds` | empty | Comma-separated user ids of consenting pilot users. Use ids, never names or email addresses. |
+
+Turning the flag on gives nobody access by itself. No plan includes Career Agent:
+its `PlanLimits` entry is 0 on every tier until a package is approved.
+
+| Action | Needs | Result |
+| --- | --- | --- |
+| `GET` | flag | The caller's own profile, findings and entitlement |
+| `PUT` | flag, entitlement, current consent version | Replaces the caller's profile |
+| `DELETE` | flag | Withdraws consent and permanently deletes the caller's profile |
+
+Reading and deleting do not need an entitlement, so someone who leaves the pilot
+can still remove their data. Turning the flag off also hides `DELETE`, so before
+ending a pilot, let people delete their data or purge `career_agent_profiles`.
+Deleting an account deletes its profile. Database backups keep deleted rows until
+they expire.
+
+**Consent version 1** covers storing contact details, work history and
+qualifications, and checking them for problems, so the candidate can prepare
+applications. It does not cover sending data to an AI provider or employer,
+reading email, or submitting anything. Any of those needs a new version, and the
+feature that does it must check that the stored version is current. The screen
+must show this scope before it sends `acceptedConsentVersion`.
+
+Job preferences (work mode, salary, employment type) stay in `/api/career-profile`,
+which the recruiter inbox also uses. They are not copied here, and deleting a
+Career Agent profile leaves them in place.
+
+Findings tell the candidate what to fix. Blocking ones must be resolved before any
+future submission step; that step must enforce this on the server.
+
+| Finding | Blocking | Raised when |
+| --- | --- | --- |
+| `contact-review` | yes | No email, never confirmed, changed since, or confirmed over 180 days ago |
+| `employment-dates` | yes | Dates are missing, malformed, reversed or in the future |
+| `employment-details` | yes | Dates have no employer or title |
+| `claim-evidence` | yes | A qualification is unconfirmed or has no evidence |
+| `employment-gap` | no | A gap of six months or more has not been acknowledged; no reason is asked for or stored |

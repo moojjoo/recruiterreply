@@ -21,11 +21,12 @@ public static class UsageFeatures
     public const string Reply = "reply";
     public const string Compare = "compare";
     public const string AutoTriage = "auto_triage";
+    public const string CareerAgent = "career_agent";
 }
 
 public static class PlanLimits
 {
-    // null = unlimited
+    // null = unlimited. CareerAgent stays 0 until a package that includes it is approved (#793).
     private static readonly Dictionary<string, Dictionary<string, int?>> Limits = new()
     {
         [PlanTiers.Free] = new()
@@ -34,6 +35,7 @@ public static class PlanLimits
             [UsageFeatures.Reply] = 3,
             [UsageFeatures.Compare] = 1,
             [UsageFeatures.AutoTriage] = 0,
+            [UsageFeatures.CareerAgent] = 0,
         },
         [PlanTiers.Professional] = new()
         {
@@ -41,6 +43,7 @@ public static class PlanLimits
             [UsageFeatures.Reply] = 200,
             [UsageFeatures.Compare] = 50,
             [UsageFeatures.AutoTriage] = 500,
+            [UsageFeatures.CareerAgent] = 0,
         },
         [PlanTiers.RecruiterPro] = new()
         {
@@ -48,6 +51,7 @@ public static class PlanLimits
             [UsageFeatures.Reply] = 500,
             [UsageFeatures.Compare] = 100,
             [UsageFeatures.AutoTriage] = 5000,
+            [UsageFeatures.CareerAgent] = 0,
         },
     };
 
