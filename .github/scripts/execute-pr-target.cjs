@@ -2,7 +2,7 @@
 
 /** Resolve the pull request targeted by a trusted workflow event payload. */
 function resolveTargetPullRequestNumber(eventName, payload = {}) {
-  if (eventName === 'pull_request_target' || eventName === 'pull_request_review') {
+  if (eventName === 'pull_request_review') {
     return payload.pull_request?.number || null;
   }
   if (eventName === 'workflow_run') {

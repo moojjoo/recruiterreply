@@ -3,9 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {resolveTargetPullRequestNumber} = require('../execute-pr-target.cjs');
 
-test('resolves pull_request_target and pull_request_review payloads', () => {
+test('resolves pull_request_review payloads', () => {
   const payload = {pull_request: {number: 575}};
-  assert.equal(resolveTargetPullRequestNumber('pull_request_target', payload), 575);
   assert.equal(resolveTargetPullRequestNumber('pull_request_review', payload), 575);
 });
 

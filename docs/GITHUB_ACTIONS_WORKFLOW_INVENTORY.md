@@ -15,12 +15,13 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `dev-issue-reconciliation-report.yml` | Schedule, manual dispatch | Retain | Scheduled read-only reconciliation reports |
 | `ecr-image-retention.yml` | Manual dispatch | Retain | Backend ECR retention operation |
 | `email-forwarding.yml` | Pull request, manual dispatch | Retain | Plan/apply/acceptance workflow with protected inputs |
-| `execute-pr-automation.yml` | PR, review, comment, workflow run | Retain | Protected merge and Dev execution automation; workflow token uses required repository Contents write permission |
+| `execute-pr-automation.yml` | Review, comment, workflow run | Retain | Protected merge and Dev execution automation; workflow token uses required repository Contents write permission |
 | `frontend-seo.yml` | Pull request, manual dispatch | Retain | Frontend SEO validation |
 | `image-retention.yml` | Manual dispatch | Retain | EC2 image retention operation |
 | `issue-reconciliation-audit.yml` | Schedule, manual dispatch, workflow run | Retain | Read-only issue reconciliation audit |
 | `lighthouse-baseline.yml` | Pull request, manual dispatch | Retain | Lighthouse performance baseline |
 | `playwright.yml` | Push, pull request | Retain | Browser regression checks |
+| `pr-automation-signal.yml` | Pull request | Retain | Unprivileged signal that makes `execute-pr-automation.yml` reevaluate a changed PR |
 | `pr-readiness-tests.yml` | Push, pull request, manual dispatch | Retain | Required PR readiness contract tests |
 | `private-environment-lockdown.yml` | Push, pull request, manual dispatch | Retain | Private environment guard |
 | `promote-prod.yml` | Manual dispatch | Retain | Explicit Production promotion boundary |

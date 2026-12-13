@@ -6,10 +6,13 @@ on:
       - '.github/scripts/pr-readiness.test.cjs'
       - '.github/scripts/tests/dependabot-automerge.test.cjs'
       - '.github/scripts/tests/execute-pr-automation.test.cjs'
+      - '.github/scripts/execute-pr-target.cjs'
+      - '.github/scripts/tests/execute-pr-target.test.cjs'
       - '.github/scripts/tests/dependabot-config.test.cjs'
       - '.github/scripts/tests/workflow-action-pins.test.cjs'
       - '.github/dependabot.yml'
       - '.github/workflows/execute-pr-automation.yml'
+      - '.github/workflows/pr-automation-signal.yml'
       - '.github/workflows/pr-readiness-tests.yml'
   push:
     branches: [main]
@@ -28,5 +31,6 @@ jobs:
           node --test .github/scripts/pr-readiness.test.cjs
           node --test .github/scripts/tests/dependabot-automerge.test.cjs
           node --test .github/scripts/tests/execute-pr-automation.test.cjs
+          node --test .github/scripts/tests/execute-pr-target.test.cjs
           node --test .github/scripts/tests/dependabot-config.test.cjs
           node --test .github/scripts/tests/workflow-action-pins.test.cjs

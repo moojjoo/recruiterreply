@@ -1,0 +1,19 @@
+name: PR Automation Signal
+
+# GitHub blocks pull_request_target on public repositories by default. This run
+# only tells Execute PR Automation, through workflow_run, that a PR changed. It
+# holds no token permissions and passes on no PR content.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review, synchronize, reopened, labeled, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Signal that the pull request changed
+        run: echo "Execute PR Automation evaluates this pull request when this run completes."
