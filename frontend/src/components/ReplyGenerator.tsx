@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { getUserFacingApiError, replyService, isQuotaExceededError } from "../services/api";
 import { GenerateReplyResponse } from "../types/index";
 import { useResultReveal } from "../hooks/useResultReveal";
-import { trackProductEvent } from "../utils/productAnalytics";
+import { trackFeatureError } from "../utils/productAnalytics";
 
 interface ReplyGeneratorProps {
   onResult: (result: GenerateReplyResponse) => void;
@@ -74,12 +74,11 @@ export const ReplyGenerator: React.FC<ReplyGeneratorProps> = ({ onResult }) => {
       });
       onResult(result);
     } catch (err) {
+      trackFeatureError("generate", err);
       if (isQuotaExceededError(err)) {
-        trackProductEvent("feature_error", { feature: "generate", error_code: "quota_exceeded" });
         setQuotaExceeded(true);
         showError("You've reached your plan's monthly limit for reply generation.");
       } else {
-        trackProductEvent("feature_error", { feature: "generate", error_code: "request_failed" });
         showError(getUserFacingApiError(err, "Failed to generate reply. Please try again."));
       }
     } finally {

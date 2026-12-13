@@ -16,13 +16,13 @@
 | `offer_compared` | Successful comparison response | `feature: compare` |
 | `pricing_viewed` | Pricing route view | none |
 | `begin_checkout` | Checkout initiated | `plan_tier` from allowlist |
-| `feature_error` | Actionable analyze/generate/compare request failure | bounded `feature`, `error_code` |
-| `subscription_cancelled` | Confirmed server-side transition to free/canceled | bounded `plan_tier` |
-| `purchase` | Not emitted to GA4; see Stripe limitation below | n/a |
+| `feature_error` | Failed analyze/generate/compare request, except invalid input (400), expired session (401) and denied access (403) | `feature` and `error_code` (`quota_exceeded` or `request_failed`) from allowlists |
+| `subscription_cancelled` | Signed-webhook transition from a plan to free, claimed once from the server | none |
+| `purchase` | Never emitted to GA4; see [paid conversion definitions](#paid-conversion-and-cancellation-definitions-516) | n/a |
 
 Never send user-entered text, resume content, recruiter messages, emails, account identifiers, tokens, URLs with sensitive query strings, Stripe identifiers or generated replies to GA4.
 
-The typed adapter accepts only the parameters shown above. Password `sign_up` and `login`, legacy Google callback `login`, and the three AI events fire after successful application responses. Hosted Cognito/Google authorization-start handlers do not emit completion events: obtaining an authorization URL is not a completed login or account creation. `begin_checkout` fires only after the backend creates a Stripe Checkout session. `feature_error` uses only bounded error codes, and `subscription_cancelled` uses only a bounded plan tier after a server-confirmed transition. `pricing_viewed` and sanitized `page_view` events are emitted from the React router. Query strings, fragments, user input, identifiers and payment data are not accepted by the API.
+The typed adapter accepts only the parameters shown above. Password `sign_up` and `login`, legacy Google callback `login`, and the three AI events fire after successful application responses. Hosted Cognito/Google authorization-start handlers do not emit completion events: obtaining an authorization URL is not a completed login or account creation. `begin_checkout` fires only after the backend creates a Stripe Checkout session. `feature_error` uses only bounded error codes, and `subscription_cancelled` carries no parameters. `pricing_viewed` and sanitized `page_view` events are emitted from the React router. Query strings, fragments, user input, identifiers and payment data are not accepted by the API.
 
 `frontend/index.html` configures GA4 with `send_page_view: false`; the router is the sole page-view source. Consecutive duplicate paths are suppressed while a later return to a route remains countable. All events fail closed unless the page is `https://recruiterreply.com` and version-1 analytics consent is affirmative. Dev/Test cannot override that gate.
 
@@ -45,10 +45,37 @@ A future server-side paid conversion implementation requires:
 3. Design privacy-compliant attribution: the backend cannot assume consent or recover a GA client ID from a Stripe webhook. Do not send email, user ID, Stripe customer ID, subscription ID, or invoice ID to GA4. Do not persist or transmit analytics identifiers without the required consent and policy review.
 4. If compliant GA4 attribution cannot be established, keep `purchase` unimplemented and report verified paid invoices/revenue through Stripe aggregates instead. Never manufacture browser-side purchase events on the success URL.
 
+## Paid conversion and cancellation definitions (#516)
+
+`purchase` stays out of GA4. A Stripe webhook carries no browser consent and no lawful link to a GA4 visitor, so paid figures come from Stripe-authoritative aggregates only (#655). If a `purchase` key event exists in GA4 Admin, it will receive no data.
+
+| Term | Definition |
+| --- | --- |
+| First paid subscription | A customer's first positive, paid subscription invoice (`invoice.paid`). |
+| Renewal | Any later positive, paid subscription invoice for that customer, including proration charges. |
+| Trial start | A subscription entering its trial. Zero-amount trial invoices are not recorded and never count as paid. |
+| Refund | A separate negative cash movement. It never removes or rewrites the paid invoice. Refund events are not ingested yet (#655). |
+| Failed or unpaid invoice | Not paid. It counts only if Stripe later reports the same invoice as paid. |
+| Cancellation | A subscription, including a trial, that Stripe reports as ended (`customer.subscription.deleted`). Scheduling a cancellation is not a cancellation. |
+
+How duplicates and late deliveries are handled:
+
+- Paid invoices: a unique Stripe invoice ID, so repeated and concurrent deliveries store one row.
+- Events from the wrong Stripe mode: rejected when the configured key is clearly live or test and the event is not.
+- Late events: an update or checkout event for a subscription that is not the one on record is checked against Stripe's current state. An ended subscription cannot restore a plan, and the deletion of an old subscription cannot end the current one.
+- Cancellation count: the webhook stores one opaque event ID. With consent on the Production host, the browser asks `POST /api/billing/cancellation-event/claim` for it. One conditional database update lets a single caller succeed, so reloads, tabs, devices and webhook retries cannot count it twice. The ID is never sent to GA4.
+
+Known limits:
+
+- `subscription_cancelled` is counted only when a consenting customer later opens Profile or Pricing, so it undercounts. Use Stripe for churn.
+- A claim followed by a blocked GA4 request is lost rather than repeated.
+- Two updates for the same current subscription that arrive in the wrong order are still applied in arrival order. Fixing that needs a stored event time, which needs a migration.
+
 ## GA4 configuration and dashboard steps
 - The user reports creating key events `sign_up`, `analysis_completed`, `reply_generated`, `offer_compared`, and `purchase` in the GA4 property `G-LRR12SSGH7`.
 - In GA4 Explorations, create a funnel: `sign_up` → `analysis_completed` → `reply_generated`; create a separate path for `offer_compared`. Events will only populate after separately approved production deployment and consented real usage.
 - Connect the GA4 property to Looker Studio for daily event counts and funnel steps; use Stripe as the authoritative revenue source until verified, consent-compatible paid conversion attribution exists.
+- `feature_error` needs the custom dimensions `feature` and `error_code`; `subscription_cancelled` needs none.
 - Validate using GA4 DebugView and browser Network tab after opt-in on production; reject/withdraw and verify no subsequent event collection. Never enable GA4 on Dev/Test to force test data into production analytics.
 
 ### Funnel and retention definitions
@@ -76,7 +103,7 @@ A future server-side paid conversion implementation requires:
 ## Paid invoice implementation checkpoint (PR #304)
 - Additive migration `20261011170000_AddStripePaidInvoices` creates `stripe_paid_invoices` with a unique `stripe_invoice_id`; review SQL and take a database backup before deployment. Note: Dev/Test may auto-apply migrations on startup when `Database:AutoMigrate=true`.
 - `BillingService` now handles signed `invoice.paid` webhooks and uses parameterized `INSERT ... ON CONFLICT (stripe_invoice_id) DO NOTHING` to persist positive paid subscription invoices only. No GA4 purchase event is emitted.
-- Unit tests cover paid, zero-dollar, unpaid and non-subscription eligibility. **Still required before ready-for-review:** compile/CI validation against the pinned Stripe.NET invoice model, integration tests against PostgreSQL for sequential and concurrent duplicate signed webhook deliveries, Stripe test-mode webhook validation, and migration preflight/recovery review.
+- Unit tests cover paid, zero-dollar, unpaid and non-subscription eligibility. **Still required before ready-for-review:** compile/CI validation against the pinned Stripe.NET invoice model, Stripe test-mode webhook validation, and migration preflight/recovery review.
 - For the Stripe webhook endpoint to receive these events, subscribe it to `invoice.paid` in the Stripe dashboard for each approved environment. Do not configure production until production approval.
 
 ## Auth funnel correctness follow-up (#516)

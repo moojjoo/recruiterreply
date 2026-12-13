@@ -2,7 +2,7 @@ import React, { useState, memo } from "react";
 import { analysisService, getUserFacingApiError, isQuotaExceededError } from "../services/api";
 import { AnalyzeMessageResponse } from "../types/index";
 import { useResultReveal } from "../hooks/useResultReveal";
-import { trackProductEvent } from "../utils/productAnalytics";
+import { trackFeatureError } from "../utils/productAnalytics";
 
 interface AnalyzerProps {
   onResult: (result: AnalyzeMessageResponse) => void;
@@ -42,12 +42,11 @@ export const MessageAnalyzer: React.FC<AnalyzerProps> = memo(({ onResult }) => {
       });
       onResult(result);
     } catch (err) {
+      trackFeatureError("analyze", err);
       if (isQuotaExceededError(err)) {
-        trackProductEvent("feature_error", { feature: "analyze", error_code: "quota_exceeded" });
         setQuotaExceeded(true);
         showError("You've reached your plan's monthly limit for message analyses.");
       } else {
-        trackProductEvent("feature_error", { feature: "analyze", error_code: "request_failed" });
         const errorMessage = getUserFacingApiError(err, "Failed to analyze message. Please try again.");
         showError(errorMessage);
       }

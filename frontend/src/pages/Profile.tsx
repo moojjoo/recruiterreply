@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MainLayout } from "../components/layout/MainLayout";
 import { useAuth } from "../hooks/useAuth";
@@ -45,7 +45,6 @@ export const Profile: React.FC = () => {
   const [isUpgrading, setIsUpgrading] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
-  const previousSubscriptionTier = useRef<string | undefined>(undefined);
 
   const loadGmailStatus = useCallback(async () => {
     setIsLoadingStatus(true);
@@ -79,10 +78,7 @@ export const Profile: React.FC = () => {
       try {
         const response = await billingService.getUsage();
         setUsageStatus(response.data);
-        if (response.data.subscriptionCancellationEventId && previousSubscriptionTier.current && response.data.subscriptionTier === "free") {
-          trackSubscriptionCancelled(response.data.subscriptionCancellationEventId, previousSubscriptionTier.current === "recruiter_pro" ? "recruiter_pro" : "professional");
-        }
-        previousSubscriptionTier.current = response.data.subscriptionTier;
+        void trackSubscriptionCancelled(response.data.subscriptionCancellationEventId, billingService.claimCancellationEvent);
       } catch {
         showToast("Failed to load billing status.", "error");
       } finally {

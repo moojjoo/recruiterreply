@@ -8,7 +8,7 @@ import { useToast } from "../hooks/useToast";
 import { billingService } from "../services/api/billingService";
 import { BillingInterval } from "../services/api/billingService";
 import { SubscriptionTier } from "../types/index";
-import { trackProductEvent } from "../utils/productAnalytics";
+import { trackProductEvent, trackSubscriptionCancelled } from "../utils/productAnalytics";
 
 function redirectTo(url: string) {
   window.location.href = url;
@@ -55,6 +55,7 @@ export const Pricing: React.FC = () => {
     if (isAuthenticated) {
       billingService.getUsage().then((response) => {
         if (active) setCurrentTier(response.data.subscriptionTier);
+        void trackSubscriptionCancelled(response.data.subscriptionCancellationEventId, billingService.claimCancellationEvent);
       }).catch(() => {
         if (active) setCurrentTier(null);
       });
@@ -62,10 +63,6 @@ export const Pricing: React.FC = () => {
 
     return () => { active = false; };
   }, [isAuthenticated]);
-
-  useEffect(() => {
-    trackProductEvent("pricing_viewed");
-  }, []);
 
   const getCatalogPlan = (tier: SubscriptionTier): CatalogPlan | undefined =>
     catalog.find((item) => item.tier === tier && item.interval === billingInterval);

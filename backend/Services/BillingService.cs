@@ -270,6 +270,7 @@ public class BillingService : IBillingService
         }
 
         var stripeEvent = EventUtility.ConstructEvent(json, stripeSignatureHeader, webhookSecret);
+        EnsureEventMatchesConfiguredMode(stripeEvent);
 
         switch (stripeEvent.Type)
         {
@@ -288,6 +289,25 @@ public class BillingService : IBillingService
             default:
                 _logger.LogInformation("Unhandled Stripe webhook event type {EventType}", stripeEvent.Type);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// A valid signature does not prove the event came from the Stripe mode this environment uses,
+    /// so a test-mode event must never change live billing state, or the reverse.
+    /// </summary>
+    private void EnsureEventMatchesConfiguredMode(Event stripeEvent)
+    {
+        var key = _configuration["Stripe:SecretKey"];
+        bool? expectsLive = key switch
+        {
+            not null when key.StartsWith("sk_live_", StringComparison.Ordinal) || key.StartsWith("rk_live_", StringComparison.Ordinal) => true,
+            not null when key.StartsWith("sk_test_", StringComparison.Ordinal) || key.StartsWith("rk_test_", StringComparison.Ordinal) => false,
+            _ => null,
+        };
+        if (expectsLive is not null && stripeEvent.Livemode != expectsLive)
+        {
+            throw new StripeException("The webhook event mode does not match the configured Stripe environment.");
         }
     }
 
@@ -347,15 +367,25 @@ public class BillingService : IBillingService
             ? configuredTier
             : PlanTiers.Professional;
 
+        Subscription? subscription = null;
+        if (!string.IsNullOrWhiteSpace(session.SubscriptionId))
+        {
+            subscription = await GetCurrentSubscriptionAsync(session.SubscriptionId, cancellationToken);
+            if (IsEnded(subscription))
+            {
+                // A late or resent checkout event must not restore access after the subscription ended.
+                _logger.LogInformation("Ignored a Stripe checkout event for a subscription that already ended");
+                return;
+            }
+        }
+
         user.StripeCustomerId = session.CustomerId;
         user.StripeSubscriptionId = session.SubscriptionId;
         user.SubscriptionTier = tier;
         user.SubscriptionCancellationEventId = null;
 
-        if (!string.IsNullOrWhiteSpace(session.SubscriptionId))
+        if (subscription is not null)
         {
-            var subscriptionService = _stripeClient is null ? new SubscriptionService() : new SubscriptionService(_stripeClient);
-            var subscription = await subscriptionService.GetAsync(session.SubscriptionId, cancellationToken: cancellationToken);
             user.SubscriptionStatus = subscription.Status;
             user.SubscriptionCurrentPeriodEnd = GetCurrentPeriodEnd(subscription);
             user.SubscriptionCancelAtPeriodEnd = subscription.CancelAtPeriodEnd;
@@ -375,6 +405,21 @@ public class BillingService : IBillingService
         if (user is null)
         {
             return;
+        }
+
+        // Stripe does not guarantee delivery order. When this event is not about the subscription on
+        // record, it may be an old one arriving after a cancellation or a newer subscription, so use
+        // Stripe's current state instead of the event's snapshot.
+        var hasOtherBillingState = !string.IsNullOrWhiteSpace(user.StripeSubscriptionId)
+            || user.SubscriptionStatus == "canceled";
+        if (hasOtherBillingState && user.StripeSubscriptionId != subscription.Id)
+        {
+            subscription = await GetCurrentSubscriptionAsync(subscription.Id, cancellationToken);
+            if (IsEnded(subscription) || subscription.Status == "incomplete")
+            {
+                _logger.LogInformation("Ignored an out-of-order Stripe subscription update");
+                return;
+            }
         }
 
         user.StripeSubscriptionId = subscription.Id;
@@ -400,6 +445,15 @@ public class BillingService : IBillingService
     private static DateTime? GetCurrentPeriodEnd(Subscription subscription) =>
         subscription.Items?.Data?.FirstOrDefault()?.CurrentPeriodEnd;
 
+    private Task<Subscription> GetCurrentSubscriptionAsync(string subscriptionId, CancellationToken cancellationToken)
+    {
+        var subscriptionService = _stripeClient is null ? new SubscriptionService() : new SubscriptionService(_stripeClient);
+        return subscriptionService.GetAsync(subscriptionId, cancellationToken: cancellationToken);
+    }
+
+    private static bool IsEnded(Subscription subscription) =>
+        subscription.Status is "canceled" or "incomplete_expired";
+
     private async Task HandleSubscriptionDeletedAsync(Event stripeEvent, CancellationToken cancellationToken)
     {
         if (stripeEvent.Data.Object is not Subscription subscription)
@@ -413,7 +467,15 @@ public class BillingService : IBillingService
             return;
         }
 
-        var wasActive = user.SubscriptionTier != PlanTiers.Free || user.SubscriptionStatus != "canceled";
+        if (!string.IsNullOrWhiteSpace(user.StripeSubscriptionId) && user.StripeSubscriptionId != subscription.Id)
+        {
+            // A late deletion of an old subscription must not end the customer's current one.
+            _logger.LogInformation("Ignored a Stripe deletion for a subscription that is not the current one");
+            return;
+        }
+
+        // Only a change from a plan to no plan is a cancellation. Retries find the account already free.
+        var wasActive = user.SubscriptionTier != PlanTiers.Free || user.StripeSubscriptionId == subscription.Id;
         user.SubscriptionTier = PlanTiers.Free;
         user.SubscriptionStatus = "canceled";
         user.StripeSubscriptionId = null;
@@ -426,6 +488,9 @@ public class BillingService : IBillingService
 
         await _userRepository.UpdateAsync(user, cancellationToken);
     }
+
+    public Task<bool> ClaimCancellationEventAsync(Guid userId, Guid eventId, CancellationToken cancellationToken = default) =>
+        _userRepository.TryClaimCancellationEventAsync(userId, eventId, cancellationToken);
 
     private static Guid ToOpaqueEventId(string eventId)
     {

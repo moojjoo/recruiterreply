@@ -22,5 +22,8 @@ export const billingService = {
   cancelSubscription: () =>
     apiClient.post("/billing/cancel-subscription"),
 
+  claimCancellationEvent: async (eventId: string) =>
+    (await apiClient.post<{ claimed: boolean }>("/billing/cancellation-event/claim", { eventId })).data.claimed,
+
   getUsage: () => apiClient.get<UsageStatus>("/billing/usage"),
 };
