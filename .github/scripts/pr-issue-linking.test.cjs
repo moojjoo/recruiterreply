@@ -50,3 +50,16 @@ test('multi-issue and pull-style cross-repository references are not eligible ro
     assert.equal(issueNumberFromPullRequest({body}), null);
   }
 });
+test('past-tense and mid-sentence closing keywords count toward the single link', () => {
+  for (const body of ['Fixed #805', 'Resolved: #805.', 'This closes #805.', 'Closed #805 after review']) {
+    assert.equal(issueNumberFromPullRequest({head:{ref:'claude/example'}, body}), 805, body);
+  }
+  assert.equal(issueNumberFromPullRequest({head:{ref:'fix/805-example'}, body:'This fixes #805 for docs.'}), 805);
+  assert.equal(issueNumberFromPullRequest({body:'This fixes a flaky docs check.\nCloses #805'}), 805);
+});
+test('any conflicting or cross-repository closing keyword fails closed', () => {
+  const head = {ref:'fix/805-example'};
+  for (const body of ['Fixed #806', 'This also closes #806.', 'Resolves owner/other#805 too', 'fixes https://github.com/owner/other/issues/805', 'Closes #805\nand fixed #806']) {
+    assert.equal(issueNumberFromPullRequest({head, body}), null, body);
+  }
+});
