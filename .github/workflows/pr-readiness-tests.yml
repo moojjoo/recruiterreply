@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/scripts/pr-readiness.cjs'
       - '.github/scripts/pr-readiness.test.cjs'
+      - '.github/scripts/pr-issue-linking.cjs'
+      - '.github/scripts/pr-issue-linking.test.cjs'
       - '.github/scripts/tests/dependabot-automerge.test.cjs'
       - '.github/scripts/tests/execute-pr-automation.test.cjs'
       - '.github/scripts/execute-pr-target.cjs'
@@ -29,6 +31,7 @@ jobs:
           node-version: '24'
       - run: |
           node --test .github/scripts/pr-readiness.test.cjs
+          node --test .github/scripts/pr-issue-linking.test.cjs
           node --test .github/scripts/tests/dependabot-automerge.test.cjs
           node --test .github/scripts/tests/execute-pr-automation.test.cjs
           node --test .github/scripts/tests/execute-pr-target.test.cjs

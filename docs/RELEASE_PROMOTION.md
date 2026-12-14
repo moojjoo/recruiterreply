@@ -2,15 +2,15 @@
 
 ## Commands
 - Dev: implement and merge an issue PR; the existing Build (Dev) workflow deploys the main SHA and automatically reconciles eligible `Dev-Completes` issues after deployment and smoke verification. The optional `dev-acceptance-verified` label triggers a retry for an already verified deployment.
-- Test: GitHub Actions > Promote to Test > Run workflow. This resolves the latest successful Dev deployment SHA.
-- Prod: GitHub Actions > Promote to Prod > Run workflow. This resolves the latest successful Test deployment SHA.
+- Prod: GitHub Actions > Promote to Prod > Run workflow with `expected_sha`. Releases go straight from Dev to Production (#800). The workflow runs the [Dev candidate verifier](../.github/scripts/collect-dev-production-candidate.cjs) and refuses promotion unless `expected_sha` is the latest successful Dev deployment, built by the latest `main` build, with passing exact-release Dev acceptance (first attempt) for the same backend digest. Production then requires the ECR digest to equal that accepted digest. To check eligibility without deploying, run Check Dev Candidate for Production.
+- Test is no longer a release gate. Promote to Test remains available for manual use only until Test is retired under #831; its infrastructure, data and historical evidence are unchanged.
 - Application rollback: GitHub Actions > Roll Back Production Application > Run workflow. Supply a prior successful Production SHA and type `ROLLBACK:<target_sha>` exactly. This restores application artifacts only; it does not run EF migrations or restore the database. The rollback records an explicit Production deployment status for the target SHA so the subsequent restore guard sees the actual deployed release. After validation, run the same workflow with the current release SHA to restore the forward release.
-- From a terminal: `gh workflow run promote-test.yml --repo moojjoo/recruiterreply --ref main` and, after independent Test approval, `gh workflow run promote-prod.yml --repo moojjoo/recruiterreply --ref main`.
+- From a terminal, after explicit Production approval: `gh workflow run promote-prod.yml --repo moojjoo/recruiterreply --ref main -f expected_sha=<sha>`.
 
 ## Evidence
-The Dev build records a versioned aggregate release manifest containing the source SHA, build run, backend image/digest, and frontend digest alongside the backend and frontend artifacts. The reusable promotion workflow requires and verifies that manifest before any environment mutation, then emits an environment manifest containing the deployed SHA, digests, environment, run URL, and success timestamp after smoke tests. GitHub deployment statuses remain the source of truth for selecting the previous environment's latest successful SHA. Environment-specific runtime config.js and robots.txt intentionally differ and are not included in the original frontend digest.
+The Dev build records a versioned aggregate release manifest containing the source SHA, build run, backend image/digest, and frontend digest alongside the backend and frontend artifacts. The reusable promotion workflow requires and verifies that manifest before any environment mutation, then emits an environment manifest containing the deployed SHA, digests, environment, run URL, and success timestamp after smoke tests. Production eligibility comes from the latest Dev deployment status plus the exact-release acceptance artifact for that SHA and digest. Environment-specific runtime config.js and robots.txt intentionally differ and are not included in the original frontend digest.
 
-Dev completion is automated from the verified merged SHA, required checks, deployment, and smoke evidence. Test and Prod remain separate, explicit environment promotions and retain their GitHub environment approval gates.
+Dev completion is automated from the verified merged SHA, required checks, deployment, and smoke evidence. Production remains a separate, explicit promotion and retains its GitHub environment approval gate.
 
 ## Changelog and public versions
 
@@ -23,7 +23,7 @@ Dev completion is automated from the verified merged SHA, required checks, deplo
 ## Safety limitations / follow-up work
 - GitHub Actions artifacts currently have 90-day retention. A permanent immutable manifest and artifact store is required before treating long-term rollback and promotion as guaranteed.
 - ECR image tags are mutable unless repository tag immutability is configured. For true immutable promotion, deploy the verified digest (not a mutable SHA tag), or enforce tag immutability.
-- A successful deployment record can exist while a release manifest artifact is missing; promotion must eventually require digest matching against the source manifest.
+- Production promotion requires the deployed ECR digest to match the digest accepted on Dev.
 - Environment promotions must detect an already-deployed SHA and avoid redundant deployment.
 - Dev, Test, and Production reusable promotions serialize on one non-canceling shared-host lock; the expected SHA remains the fail-closed race guard.
 - Database rollback needs a separately reviewed migration compatibility and restore procedure. Never automatically roll back a database.

@@ -126,8 +126,8 @@ The repository builds once and promotes the same verified commit artifacts betwe
 
 1. Pull requests and feature-branch pushes run verification checks only; they cannot deploy an environment.
 2. A merge to `main` runs [Build and Deploy to Dev](.github/workflows/build.yml), which verifies, builds the backend image and frontend artifact, and deploys that exact SHA to Dev when enabled. Dev is complete only after the deployment and its required verification succeed.
-3. [Promote to Test](.github/workflows/promote-test.yml) is manually dispatched from `main`, resolves the latest successful Dev SHA, and promotes its existing artifacts without rebuilding. Test requires separate authorization and deployment verification.
-4. [Promote to Prod](.github/workflows/promote-prod.yml) is a separate manual workflow that resolves the latest successful Test SHA and promotes its existing artifacts without rebuilding. Production requires separate explicit authorization and environment approval.
+3. [Promote to Prod](.github/workflows/promote-prod.yml) is a separate manual workflow. It promotes the latest Dev release straight to Production, without a Test stage or a rebuild, only when that exact SHA and backend digest passed Dev deployment and exact-release Dev acceptance. Production requires separate explicit authorization and environment approval.
+4. [Promote to Test](.github/workflows/promote-test.yml) is no longer part of the release path and remains only until Test is retired.
 
 A successful verification or build is not proof of deployment. GitHub deployment status and the workflow's release manifest, release-identity checks, and required smoke/boundary evidence establish whether a specific SHA reached an environment.
 

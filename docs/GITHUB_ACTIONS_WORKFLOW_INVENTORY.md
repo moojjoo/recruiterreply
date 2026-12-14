@@ -25,8 +25,8 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `pr-automation-signal.yml` | Pull request | Retain | Unprivileged signal that makes `execute-pr-automation.yml` reevaluate a changed PR |
 | `pr-readiness-tests.yml` | Push, pull request, manual dispatch | Retain | Required PR readiness contract tests |
 | `private-environment-lockdown.yml` | Push, pull request, manual dispatch | Retain | Private environment guard |
-| `promote-prod.yml` | Manual dispatch | Retain | Explicit Production promotion boundary |
-| `promote-test.yml` | Manual dispatch | Retain | Explicit Test promotion boundary |
+| `promote-prod.yml` | Manual dispatch | Retain | Explicit Dev → Production promotion boundary; gated on exact-release Dev acceptance (#800) |
+| `promote-test.yml` | Manual dispatch | Retire with Test (#831) | No longer a Production release gate |
 | `promote.yml` | Reusable workflow caller | Retain | Called by Dev, Test, and Production promotion paths |
 | `reconcile-dev-acceptance.yml` | Issue label event | Retain | Explicit retry path for verified Dev acceptance |
 | `rollback-prod.yml` | Manual dispatch | Retain | Guarded application rollback path |
