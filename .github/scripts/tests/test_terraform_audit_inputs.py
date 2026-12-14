@@ -43,6 +43,18 @@ class AuditInputsTests(unittest.TestCase):
         manifest = json.loads(REVIEWED_MANIFEST.read_text())
         self.assertIs(manifest["variables"].get("create_bff_session_infrastructure"), True)
 
+    def test_reviewed_manifest_pins_pass_allowlist_validation(self):
+        manifest = json.loads(REVIEWED_MANIFEST.read_text())
+        pins = {env: package["sha256_base64"] for env, package in manifest["packages"].items()}
+        self.assertEqual(set(pins), {"dev", "test"})
+        for digest in pins.values():
+            self.assertEqual(len(base64.b64decode(digest, validate=True)), 32)
+        metadata = Mock(side_effect=lambda name: {"sha": pins[name.split("-")[1]], "url": "https://packages.s3.amazonaws.com/code"})
+        download = Mock(side_effect=RuntimeError("reached download after validation"))
+        with self.assertRaisesRegex(RuntimeError, "reached download"):
+            AUDIT.prepare(manifest, self.output, metadata, download, self.package_paths)
+        metadata.assert_called_once_with("recruiterreply-dev-private-edge")
+
     def test_verified_packages_produce_private_local_inputs_without_urls(self):
         destination = self.prepare()
         variables = json.loads(destination.read_text())
