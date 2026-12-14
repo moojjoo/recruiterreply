@@ -99,8 +99,19 @@ public class RecruiterReplyDbContext : DbContext
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
             entity.Property(e => e.LastUsedAt).HasColumnName("last_used_at");
             entity.HasOne<UserEntity>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.Method).HasColumnName("method").HasMaxLength(20);
+            entity.Property(e => e.RevokedAt).HasColumnName("revoked_at");
+            // A subject is claimed globally, including revoked rows, so a replaced identity
+            // can never be reattached to any profile.
             entity.HasIndex(e => new { e.Provider, e.Subject }).IsUnique();
-            entity.HasIndex(e => new { e.UserId, e.Provider }).IsUnique();
+            // At most one active identity per sign-in method on a profile (#712).
+            entity.HasIndex(e => new { e.UserId, e.Provider, e.Method })
+                .HasDatabaseName("IX_user_identities_user_id_provider_method_active")
+                .IsUnique().HasFilter("method IS NOT NULL AND revoked_at IS NULL");
+            // Rows written before #712 stay limited to one per profile until classified.
+            entity.HasIndex(e => new { e.UserId, e.Provider })
+                .HasDatabaseName("IX_user_identities_user_id_provider_unclassified")
+                .IsUnique().HasFilter("method IS NULL AND revoked_at IS NULL");
         });
 
         modelBuilder.Entity<OrganizationEntity>(entity =>

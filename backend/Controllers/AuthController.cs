@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
@@ -28,6 +26,7 @@ public class AuthController : ControllerBase
     private readonly ICognitoBffService? _cognitoBff;
     private readonly IBffSessionStore? _bffSessions;
     private readonly TimeProvider _timeProvider;
+    private readonly IIdentityLinkService? _identityLinks;
 
     public AuthController(
         RecruiterReplyDbContext db,
@@ -39,7 +38,8 @@ public class AuthController : ControllerBase
         IAntiforgery? antiforgery = null,
         ICognitoBffService? cognitoBff = null,
         IBffSessionStore? bffSessions = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IIdentityLinkService? identityLinks = null)
     {
         _db = db;
         _passwordHashService = passwordHashService;
@@ -51,6 +51,7 @@ public class AuthController : ControllerBase
         _cognitoBff = cognitoBff;
         _bffSessions = bffSessions;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _identityLinks = identityLinks;
     }
 
     [HttpPost("register")]
@@ -192,20 +193,92 @@ public class AuthController : ControllerBase
 
     [HttpPost("cognito/link/start")]
     [Authorize]
-    public IActionResult CognitoLinkStart([FromQuery] bool replaceExisting = false)
+    public IActionResult CognitoLinkStart([FromQuery] bool replaceExisting = false, [FromQuery] string? method = null)
     {
-        if (_cognitoBff is null) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (_cognitoBff is null || _identityLinks is null) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var requestedMethod = string.IsNullOrWhiteSpace(method) ? IdentityMethods.Google : method.Trim().ToLowerInvariant();
+        if (!IdentityMethods.IsKnown(requestedMethod))
+            return BadRequest(new { error = "Unsupported sign-in method." });
         try
         {
             var userId = User.GetRequiredUserId();
-            if (!HasRecentAuthentication())
+            var sessionId = Request.Cookies[BffSessionAuthenticationHandler.CookieName];
+            if (!HasRecentAuthentication() || string.IsNullOrWhiteSpace(sessionId))
                 return StatusCode(StatusCodes.Status401Unauthorized, new { error = "Recent authentication is required before linking an identity." });
-            return Ok(new CognitoLoginRequest(_cognitoBff.BeginLogin(HttpContext, "Google", userId, replaceExisting)));
+            // Email linking uses the provider-unspecified page with prompt=login, so the user
+            // must prove the email credential interactively.
+            return Ok(new CognitoLoginRequest(_cognitoBff.BeginLogin(HttpContext,
+                requestedMethod == IdentityMethods.Google ? "Google" : null, userId, replaceExisting,
+                IdentityLinkService.SessionBinding(sessionId))));
         }
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning(ex, "Cognito identity linking is unavailable");
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    [HttpGet("identities")]
+    [Authorize]
+    public async Task<IActionResult> Identities(CancellationToken ct)
+    {
+        if (_identityLinks is null || User.Identity?.AuthenticationType != BffSessionAuthenticationHandler.SchemeName)
+            return Ok(Array.Empty<LinkedIdentityView>());
+        return Ok(await _identityLinks.ListAsync(User.GetRequiredUserId(), User.FindFirst("cognito_sub")?.Value, ct));
+    }
+
+    [HttpGet("cognito/link/pending")]
+    [Authorize]
+    public IActionResult CognitoLinkPending()
+    {
+        var link = ReadPendingLink();
+        if (link is null) return NotFound();
+        return Ok(new PendingIdentityLinkView(link.Method, IdentityLinkService.MaskEmail(link.Email),
+            link.ReplaceExisting, link.ExpiresAt));
+    }
+
+    [HttpPost("cognito/link/cancel")]
+    [Authorize]
+    public IActionResult CognitoLinkCancel()
+    {
+        DeletePendingLinkCookie();
+        return NoContent();
+    }
+
+    [HttpPost("cognito/link/confirm")]
+    [Authorize]
+    public async Task<IActionResult> CognitoLinkConfirm(CancellationToken ct)
+    {
+        if (_identityLinks is null) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var link = ReadPendingLink();
+        // The pending link is single-use: it is cleared whatever happens next.
+        DeletePendingLinkCookie();
+        if (link is null || !HasRecentAuthentication())
+            return Conflict(new { error = "This sign-in method could not be linked. No account changes were made." });
+        try
+        {
+            var outcome = await _identityLinks.CommitAsync(link, User.FindFirst("cognito_sub")?.Value ?? string.Empty,
+                _timeProvider.GetUtcNow(), ct);
+            var signedOut = false;
+            if (outcome == IdentityLinkOutcome.ReplacedCurrentSession)
+            {
+                // The current session used the identity that was just replaced; it is no
+                // longer valid, so end it now rather than on the next request.
+                var sessionId = Request.Cookies[BffSessionAuthenticationHandler.CookieName];
+                if (_bffSessions is not null && !string.IsNullOrWhiteSpace(sessionId))
+                    await _bffSessions.RevokeAsync(sessionId, ct);
+                Response.Cookies.Delete(BffSessionAuthenticationHandler.CookieName, new CookieOptions
+                {
+                    HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/"
+                });
+                signedOut = true;
+            }
+            return Ok(new { method = link.Method, outcome = outcome.ToString(), signedOut });
+        }
+        catch (IdentityLinkException ex)
+        {
+            _logger.LogWarning("Identity link for user {UserId} was rejected: {Reason}", link.UserId, ex.Message);
+            return Conflict(new { error = "This sign-in method could not be linked. No account changes were made." });
         }
     }
 
@@ -224,55 +297,34 @@ public class AuthController : ControllerBase
             UserIdentityEntity? identity;
             if (tokens.LinkUserId is Guid linkUserId)
             {
+                // Linking never commits here. A verified identity becomes a pending link that
+                // the user must confirm; cancelling or ignoring it changes nothing.
+                var initiatingSessionId = Request.Cookies[BffSessionAuthenticationHandler.CookieName];
                 var authenticatedUserId = User.GetRequiredUserId();
-                if (authenticatedUserId != linkUserId || !HasRecentAuthentication()
+                if (_identityLinks is null || authenticatedUserId != linkUserId || !HasRecentAuthentication()
+                    || string.IsNullOrWhiteSpace(initiatingSessionId)
+                    || !IdentityLinkService.FixedTimeEquals(tokens.LinkSessionBinding,
+                        IdentityLinkService.SessionBinding(initiatingSessionId))
                     || tokens.Identity.Issuer != _configuration["CognitoBff:Issuer"]
-                    || !AuthenticationFreshness.IsRecent(tokens.Identity.AuthenticatedAt, now))
+                    || !AuthenticationFreshness.IsRecent(tokens.Identity.AuthenticatedAt, now)
+                    || !IdentityMethods.IsKnown(tokens.Identity.Method))
                     throw new InvalidOperationException("Cognito account linking authorization changed.");
-                user = await _db.Users.FirstOrDefaultAsync(candidate => candidate.Id == linkUserId && candidate.IsActive, ct)
-                    ?? throw new InvalidOperationException("The account to link is unavailable.");
-                identity = await _db.UserIdentities.FirstOrDefaultAsync(candidate =>
+                if (!await _db.Users.AnyAsync(candidate => candidate.Id == linkUserId && candidate.IsActive, ct))
+                    throw new InvalidOperationException("The account to link is unavailable.");
+                var owner = await _db.UserIdentities.AsNoTracking().FirstOrDefaultAsync(candidate =>
                     candidate.Provider == "cognito" && candidate.Subject == tokens.Identity.Subject, ct);
-                if (identity is not null && identity.UserId != user.Id)
-                    throw new InvalidOperationException("Cognito identity is already linked to another account.");
-                var legacyOwner = await _db.Users.FirstOrDefaultAsync(candidate =>
-                    candidate.AuthProvider == "cognito" && candidate.ProviderUserId == tokens.Identity.Subject, ct);
-                if (legacyOwner is not null && legacyOwner.Id != user.Id)
-                    throw new InvalidOperationException("Cognito identity is already linked to another account.");
-                var existingTargetIdentity = await _db.UserIdentities.FirstOrDefaultAsync(candidate =>
-                    candidate.UserId == user.Id && candidate.Provider == "cognito", ct);
-                var previousSubject = existingTargetIdentity?.Subject
-                    ?? (user.AuthProvider == "cognito" ? user.ProviderUserId : null);
-                if (!string.IsNullOrWhiteSpace(previousSubject) && previousSubject != tokens.Identity.Subject
-                    && !tokens.ReplaceExistingIdentity)
-                    throw new InvalidOperationException("The account is already linked to a different Cognito identity.");
-                identity ??= existingTargetIdentity;
-                if (identity is null)
+                if (owner is not null)
+                    throw new InvalidOperationException("Cognito identity is already linked or was replaced.");
+                var pending = new PendingIdentityLink(linkUserId, tokens.LinkSessionBinding!, tokens.Identity.Subject,
+                    tokens.Identity.Email, tokens.Identity.Method!, tokens.ReplaceExistingIdentity,
+                    await _identityLinks.GetBindingFingerprintAsync(linkUserId, ct),
+                    now.Add(IdentityLinkService.PendingLifetime));
+                Response.Cookies.Append(IdentityLinkService.PendingCookieName, _identityLinks.Protect(pending), new CookieOptions
                 {
-                    identity = new UserIdentityEntity
-                    {
-                        Id = Guid.NewGuid(), UserId = user.Id, Provider = "cognito",
-                        Subject = tokens.Identity.Subject, Email = tokens.Identity.Email,
-                        CreatedAt = now.UtcDateTime, LastUsedAt = now.UtcDateTime
-                    };
-                    _db.UserIdentities.Add(identity);
-                }
-                else
-                {
-                    identity.Email = tokens.Identity.Email;
-                    identity.Subject = tokens.Identity.Subject;
-                    identity.LastUsedAt = now.UtcDateTime;
-                }
-                // Keep the legacy compatibility pointer consistent with the canonical
-                // mapping. Both writes commit in the same SaveChanges transaction.
-                if (user.AuthProvider == "cognito")
-                    user.ProviderUserId = tokens.Identity.Subject;
-                if (!string.IsNullOrWhiteSpace(previousSubject) && previousSubject != tokens.Identity.Subject)
-                {
-                    _logger.LogInformation(
-                        "Cognito identity replaced for user {UserId}; previous identity {PreviousIdentity}, new identity {NewIdentity}",
-                        user.Id, IdentityFingerprint(previousSubject), IdentityFingerprint(tokens.Identity.Subject));
-                }
+                    HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/",
+                    MaxAge = IdentityLinkService.PendingLifetime
+                });
+                return Redirect($"{frontendBase}/profile?link=confirm");
             }
             else
             {
@@ -282,6 +334,10 @@ public class AuthController : ControllerBase
                     ? await _db.Users.FirstOrDefaultAsync(candidate =>
                         candidate.AuthProvider == "cognito" && candidate.ProviderUserId == tokens.Identity.Subject, ct)
                     : await _db.Users.FirstOrDefaultAsync(candidate => candidate.Id == identity.UserId, ct);
+                if (identity?.RevokedAt is not null)
+                    throw new InvalidOperationException("Cognito identity was replaced and can no longer sign in.");
+                if (identity?.Method is not null && identity.Method != tokens.Identity.Method)
+                    throw new InvalidOperationException("Cognito sign-in method does not match the linked identity.");
                 // A canonical mapping supersedes the legacy pointer. Never resurrect
                 // a displaced subject, including records replaced before this fix.
                 if (identity is null && user is not null &&
@@ -308,6 +364,7 @@ public class AuthController : ControllerBase
                     {
                         Id = Guid.NewGuid(), UserId = user.Id, Provider = "cognito",
                         Subject = tokens.Identity.Subject, Email = tokens.Identity.Email,
+                        Method = tokens.Identity.Method,
                         CreatedAt = now.UtcDateTime, LastUsedAt = now.UtcDateTime
                     };
                     _db.UserIdentities.Add(identity);
@@ -316,9 +373,13 @@ public class AuthController : ControllerBase
                 {
                     identity.Email = tokens.Identity.Email;
                     identity.LastUsedAt = now.UtcDateTime;
+                    // Rows written before #712 are classified by this verified sign-in.
+                    identity.Method ??= tokens.Identity.Method;
                 }
             }
             if (user is null) throw new InvalidOperationException("Cognito account could not be resolved.");
+            if (!IdentityMethods.IsKnown(tokens.Identity.Method))
+                throw new InvalidOperationException("Cognito sign-in method could not be verified.");
             user.LastLogin = now.UtcDateTime;
             user.UpdatedAt = now.UtcDateTime;
             await _db.SaveChangesAsync(ct);
@@ -438,8 +499,23 @@ public class AuthController : ControllerBase
             AuthenticationFreshness.ReadSignedAuthTime(User.FindFirst("auth_time")?.Value, now), now);
     }
 
-    private static string IdentityFingerprint(string subject)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(subject)))[..16];
+    private PendingIdentityLink? ReadPendingLink()
+    {
+        if (_identityLinks is null) return null;
+        var link = _identityLinks.Unprotect(Request.Cookies[IdentityLinkService.PendingCookieName], _timeProvider.GetUtcNow());
+        var sessionId = Request.Cookies[BffSessionAuthenticationHandler.CookieName];
+        if (link is null || string.IsNullOrWhiteSpace(sessionId)
+            || link.UserId != User.GetRequiredUserId()
+            || !IdentityLinkService.FixedTimeEquals(link.SessionBinding, IdentityLinkService.SessionBinding(sessionId)))
+            return null;
+        return link;
+    }
+
+    private void DeletePendingLinkCookie()
+        => Response.Cookies.Delete(IdentityLinkService.PendingCookieName, new CookieOptions
+        {
+            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/"
+        });
 
     private bool IsLegacyAuthEnabled() => _configuration.GetValue("LegacyAuth:Enabled", true);
 }

@@ -79,4 +79,20 @@ test.describe('deployed Dev authenticated smoke', () => {
     await expect(page.getByRole('heading', { name: /RecruiterReply/ }).first()).toBeVisible();
     expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(200);
   });
+
+  // #712: the profile lists the sign-in methods linked to this one account.
+  test('profile lists the signed-in email method', async ({ devPage: page }) => {
+    await openDevPage(page, '/profile');
+    await expect(page.getByRole('heading', { name: 'Sign-in methods' })).toBeVisible();
+    const identities = await getFromApi(page, '/api/auth/identities');
+    expect(identities.status).toBe(200);
+    const methods = identities.body as { method: string | null; maskedEmail: string; currentSession: boolean }[];
+    expect(methods.some((identity) => identity.method === 'email' && identity.currentSession),
+      'The smoke session is not listed as a linked email sign-in').toBe(true);
+    expect(methods.every((identity) => !identity.maskedEmail.toLowerCase().includes(smokeEmail || '@@')),
+      'Linked sign-in emails must be masked').toBe(true);
+    await expect(page.getByRole('list', { name: 'Linked sign-in methods' })).toBeVisible();
+    // Nothing is pending, so confirming must fail closed without changing the account.
+    expect((await getFromApi(page, '/api/auth/cognito/link/pending')).status).toBe(404);
+  });
 });

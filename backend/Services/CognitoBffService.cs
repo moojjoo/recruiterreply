@@ -10,20 +10,23 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using RecruiterReply.Entities;
 using RecruiterReply.Models;
 
 namespace RecruiterReply.Services;
 
 public sealed record CognitoLoginRequest(string AuthorizationUrl);
+// Method is the sign-in method proven by the signed ID token (IdentityMethods), or null when
+// the token cannot be classified. Null never links or creates an identity.
 public sealed record CognitoIdentity(string Subject, string Email, string? FirstName, string? LastName,
-    string? Issuer = null, DateTimeOffset? AuthenticatedAt = null);
+    string? Issuer = null, DateTimeOffset? AuthenticatedAt = null, string? Method = null);
 public sealed record CognitoTokenSet(string AccessToken, string? RefreshToken, string Scope, CognitoIdentity Identity,
-    Guid? LinkUserId = null, bool ReplaceExistingIdentity = false);
+    Guid? LinkUserId = null, bool ReplaceExistingIdentity = false, string? LinkSessionBinding = null);
 
 public interface ICognitoBffService
 {
     string BeginLogin(HttpContext context, string? identityProvider = null, Guid? linkUserId = null,
-        bool replaceExistingIdentity = false);
+        bool replaceExistingIdentity = false, string? linkSessionBinding = null);
     Task<CognitoTokenSet> CompleteLoginAsync(HttpContext context, string code, string state, CancellationToken cancellationToken = default);
 }
 
@@ -52,9 +55,11 @@ public sealed class CognitoBffService : ICognitoBffService
     }
 
     public string BeginLogin(HttpContext context, string? identityProvider = null, Guid? linkUserId = null,
-        bool replaceExistingIdentity = false)
+        bool replaceExistingIdentity = false, string? linkSessionBinding = null)
     {
         EnsureConfigured();
+        if (linkUserId is not null && string.IsNullOrWhiteSpace(linkSessionBinding))
+            throw new InvalidOperationException("Identity linking must be bound to the initiating session.");
         var endpointKind = identityProvider is null && linkUserId is null && _options.NativeEndpointEnabled
             ? OAuthEndpointKind.Native
             : OAuthEndpointKind.Primary;
@@ -65,7 +70,8 @@ public sealed class CognitoBffService : ICognitoBffService
         var nonce = RandomUrlToken(32);
         var statePayload = JsonSerializer.Serialize(new OAuthState(state, verifier, nonce,
             startedAt.AddMinutes(5), linkUserId, replaceExistingIdentity, startedAt, endpointKind, endpoint,
-            endpointKind == OAuthEndpointKind.Native ? _options.NativeDomainVerifiedUserPoolId : null));
+            endpointKind == OAuthEndpointKind.Native ? _options.NativeDomainVerifiedUserPoolId : null,
+            RequestedMethod(identityProvider), linkUserId is null ? null : linkSessionBinding));
         var protectedState = _protector.Protect(statePayload);
         context.Response.Cookies.Append(StateCookie, protectedState, new CookieOptions
         {
@@ -140,13 +146,19 @@ public sealed class CognitoBffService : ICognitoBffService
             && (identity.AuthenticatedAt is null || saved.StartedAt is null
                 || !IsAuthenticationAtOrAfterTransaction(identity.AuthenticatedAt.Value, saved.StartedAt.Value)))
             throw new SecurityTokenValidationException("Native application authentication predates its transaction.");
+        // Linking must prove the method that was requested. An ordinary sign-in through the
+        // provider-unspecified page may still use any method the page offers.
+        if (identity.Method is null
+            || (saved.LinkUserId is not null || saved.RequestedMethod == IdentityMethods.Google)
+                && identity.Method != saved.RequestedMethod)
+            throw new SecurityTokenValidationException("Cognito sign-in method does not match the request.");
         var accessPrincipal = await ValidateAccessTokenAsync(token.AccessToken, cancellationToken);
         var scopes = accessPrincipal.FindFirst("scope")?.Value ?? token.Scope ?? string.Empty;
         if (!scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(scope =>
             scope is not null && (scope == ApiScope("read") || scope == ApiScope("write"))))
             throw new SecurityTokenValidationException("Cognito access token has no usable API scope.");
         return new CognitoTokenSet(token.AccessToken, token.RefreshToken, scopes, identity, saved.LinkUserId,
-            saved.ReplaceExistingIdentity);
+            saved.ReplaceExistingIdentity, saved.LinkSessionBinding);
     }
 
     private async Task<CognitoTokenResponse> ExchangeAuthorizationCodeAsync(string endpoint, string code,
@@ -191,8 +203,44 @@ public sealed class CognitoBffService : ICognitoBffService
             throw new SecurityTokenValidationException("Cognito identity is incomplete or unverified.");
         return new CognitoIdentity(subject, email.Trim().ToLowerInvariant(), principal.FindFirst("given_name")?.Value,
             principal.FindFirst("family_name")?.Value, _options.Issuer,
-            AuthenticationFreshness.ReadSignedAuthTime(principal.FindFirst("auth_time")?.Value, _timeProvider.GetUtcNow()));
+            AuthenticationFreshness.ReadSignedAuthTime(principal.FindFirst("auth_time")?.Value, _timeProvider.GetUtcNow()),
+            ClassifyMethod(principal));
     }
+
+    // Cognito adds a signed "identities" claim only to federated users. This app never links
+    // users inside the pool (AdminLinkProviderForUser), so a token with no identities claim is
+    // a native email user and a token with exactly one Google identity is a Google user. Any
+    // other shape is unclassified and fails closed. The username prefix, email domain and
+    // requested provider are never used to decide the method.
+    internal static string? ClassifyMethod(ClaimsPrincipal principal)
+    {
+        var claims = principal.FindAll("identities").ToList();
+        if (claims.Count == 0) return IdentityMethods.Email;
+        var providers = new List<string?>();
+        try
+        {
+            foreach (var claim in claims)
+            {
+                using var document = JsonDocument.Parse(claim.Value);
+                var elements = document.RootElement.ValueKind == JsonValueKind.Array
+                    ? document.RootElement.EnumerateArray().ToList()
+                    : [document.RootElement];
+                foreach (var element in elements)
+                {
+                    if (element.ValueKind != JsonValueKind.Object) return null;
+                    providers.Add(element.TryGetProperty("providerType", out var type)
+                        && type.ValueKind == JsonValueKind.String ? type.GetString() : null);
+                }
+            }
+        }
+        catch (JsonException) { return null; }
+        return providers is ["Google"] ? IdentityMethods.Google : null;
+    }
+
+    private static string RequestedMethod(string? identityProvider)
+        => string.Equals(identityProvider, "Google", StringComparison.OrdinalIgnoreCase)
+            ? IdentityMethods.Google
+            : IdentityMethods.Email;
 
     private async Task<ClaimsPrincipal> ValidateAccessTokenAsync(string accessToken, CancellationToken cancellationToken)
     {
@@ -277,7 +325,8 @@ public sealed class CognitoBffService : ICognitoBffService
 
     private sealed record OAuthState(string State, string Verifier, string Nonce, DateTimeOffset ExpiresAt,
         Guid? LinkUserId, bool ReplaceExistingIdentity, DateTimeOffset? StartedAt = null,
-        OAuthEndpointKind EndpointKind = OAuthEndpointKind.Primary, string? Endpoint = null, string? UserPoolId = null);
+        OAuthEndpointKind EndpointKind = OAuthEndpointKind.Primary, string? Endpoint = null, string? UserPoolId = null,
+        string? RequestedMethod = null, string? LinkSessionBinding = null);
     internal sealed class CognitoTokenResponse
     {
         [JsonPropertyName("access_token")]

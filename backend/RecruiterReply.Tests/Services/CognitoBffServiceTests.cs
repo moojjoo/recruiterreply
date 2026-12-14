@@ -117,7 +117,7 @@ public sealed class CognitoBffServiceTests
 
         Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext())).Host);
         Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), "Google")).Host);
-        Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), null, Guid.NewGuid())).Host);
+        Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), null, Guid.NewGuid(), linkSessionBinding: "binding")).Host);
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class CognitoBffServiceTests
 
         Assert.Equal("app-auth-dev.recruiterreply.com", new Uri(sut.BeginLogin(new DefaultHttpContext())).Host);
         Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), "Google")).Host);
-        Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), null, Guid.NewGuid())).Host);
+        Assert.Equal("example.auth.us-east-1.amazoncognito.com", new Uri(sut.BeginLogin(new DefaultHttpContext(), null, Guid.NewGuid(), linkSessionBinding: "binding")).Host);
     }
 
     [Theory]
@@ -190,7 +190,7 @@ public sealed class CognitoBffServiceTests
         options.Value.ClientSecret = fixtureSecret;
         var sut = CreateService(options, factory.Object);
         var start = new DefaultHttpContext();
-        var authorize = new Uri(sut.BeginLogin(start, "Google", Guid.NewGuid()));
+        var authorize = new Uri(sut.BeginLogin(start, "Google", Guid.NewGuid(), linkSessionBinding: "binding"));
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorize.Query);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => sut.CompleteLoginAsync(
