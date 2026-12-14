@@ -9,7 +9,8 @@ module "logging" {
     test = 14
     prod = 30
   }
-  tags = var.tags
+  alert_email = var.backend_alert_email
+  tags        = var.tags
 }
 
 module "network" {

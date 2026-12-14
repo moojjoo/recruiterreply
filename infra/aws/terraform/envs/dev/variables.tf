@@ -97,7 +97,6 @@ variable "db_password" {
   description = "RDS master password. Leave null to auto-generate."
   type        = string
   default     = null
-  sensitive   = true
 }
 
 variable "db_instance_class" {
@@ -174,6 +173,12 @@ variable "additional_bff_session_kms_key_arns" {
 
 variable "private_api_origin_signing_secret_arn" {
   description = "Optional ARN of the shared Test API origin-signing secret read by the Dev host."
+  type        = string
+  default     = null
+}
+
+variable "backend_alert_email" {
+  description = "Email for backend error and missing-log alarms (RR-854). Pass with -var or TF_VAR_backend_alert_email; never commit it."
   type        = string
   default     = null
 }

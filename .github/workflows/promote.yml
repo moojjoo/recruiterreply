@@ -785,6 +785,7 @@ jobs:
                 "sudo docker compose --env-file \($deploy_path)/.env -f \"$DEPLOY_SOURCE_PATH/infra/aws/docker-compose.multi-env.yml\" up -d \($backend_service) || { echo docker compose up failed; sudo docker compose --env-file \($deploy_path)/.env -f \"$DEPLOY_SOURCE_PATH/infra/aws/docker-compose.multi-env.yml\" ps; exit 1; }",
                 "HEALTH_PORT=$(case \($environment) in dev) echo 5001;; test) echo 5002;; prod) echo 5003;; *) exit 1;; esac)",
                 "for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:$HEALTH_PORT/health >/dev/null && break; [ $attempt -eq 30 ] && { echo Backend health check failed; exit 1; }; sleep 2; done",
+                "LOG_CONFIG=$(sudo docker inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config \"awslogs-group\"}}' recruiterreply-\($backend_service)); if [ \"$LOG_CONFIG\" != \"awslogs /recruiterreply/\($environment)/backend\" ]; then echo \"Backend log shipping misconfigured: $LOG_CONFIG\"; exit 1; fi",
                 "sudo install -m 0755 \"$DEPLOY_SOURCE_PATH/scripts/recruiterreply-image-prune.py\" /usr/local/sbin/recruiterreply-image-prune",
                 "sudo bash \"$DEPLOY_SOURCE_PATH/scripts/aws/install_postgres_backup_schedule.sh\" \($environment) \($region)",
                 "flock -u 9"
