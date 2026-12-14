@@ -2,6 +2,7 @@ using RecruiterReply.Services;
 using Microsoft.EntityFrameworkCore;
 using RecruiterReply.Data;
 using RecruiterReply.Entities;
+using RecruiterReply.Extensions;
 using RecruiterReply.Middleware;
 using RecruiterReply.Models;
 using RecruiterReply.Observability;
@@ -310,6 +311,9 @@ builder.Services.AddScoped<IRecruiterActionService, RecruiterActionService>();
 builder.Services.AddScoped<IRecruiterPipelineService, RecruiterPipelineService>();
 builder.Services.AddScoped<IGmailSyncService, GmailSyncService>();
 builder.Services.AddHostedService<GmailPollingBackgroundService>();
+
+// Off unless CareerAgent:Enabled is set for this environment.
+builder.Services.AddCareerAgent(builder.Configuration);
 
 var app = builder.Build();
 

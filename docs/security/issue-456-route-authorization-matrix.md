@@ -34,7 +34,7 @@ the configured application scheme. This includes:
 
 - `/api/auth/me`;
 - user, message, analysis, reply, comparison, opportunity, billing, career
-  profile, Gmail, and recruiter-inbox APIs;
+  profile, Career Agent profile, Gmail, and recruiter-inbox APIs;
 - `/health/db`, `/health/apis`, `/health/gmail`, and `/health/crud`, including
   their `/api/health/*` aliases.
 

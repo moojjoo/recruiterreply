@@ -1,6 +1,6 @@
 # RecruiterReply PostgreSQL schema
-Source-derived view of current main, checked 2026-11-18. Not a live database introspection.
-17 application tables; 18 declared foreign-key relationships. Selected columns only.
+Source-derived view of current main, checked 2026-12-13. Not a live database introspection.
+18 application tables; 19 declared foreign-key relationships. Selected columns only.
 
 ```mermaid
 erDiagram
@@ -9,6 +9,7 @@ erDiagram
     users ||--o{ organization_members : user_id
     organizations ||--o{ organization_members : organization_id
     users ||..o| career_profiles : user_id
+    users ||..o| career_agent_profiles : user_id
     users ||..o| gmail_connections : user_id
     users ||..o{ usage_records : user_id
     users ||..o{ messages : user_id
@@ -47,6 +48,15 @@ erDiagram
         string role
         string status
     }
+    career_agent_profiles {
+        uuid id PK
+        uuid user_id FK,UK
+        int consent_version
+        string contact_email
+        string contact_phone
+        jsonb employment
+        jsonb qualifications
+    }
     consent_audit_events {
         uuid event_id PK
         uuid consent_id "indexed; no FK"
@@ -58,12 +68,12 @@ erDiagram
 ## Evidence
 - [EF model](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Data/RecruiterReplyDbContext.cs)
 - [Migration snapshot](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Migrations/RecruiterReplyDbContextModelSnapshot.cs)
-- Current-main snapshot blob matches pinned source: 6fb7c97062d29a8c66d9343b446626286e01c974.
+- Pinned snapshot blob: 6fb7c97062d29a8c66d9343b446626286e01c974. It predates `career_agent_profiles` (#793), which is in snapshot blob 74e4bf9ac4e5e2cfc4b14b07e090f690b36547e4.
 - [BFF session storage](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Services/BffSessionStore.cs): DynamoDB, not PostgreSQL.
 
 ## Reading the diagram
 Every modeled FK uses cascade delete. Required parent is exactly one; its children can be zero or more.
-A user has at most one career profile and one Gmail connection (unique user_id indexes).
+A user has at most one career profile, one Career Agent profile and one Gmail connection (unique user_id indexes).
 Recruiter email thread_id is optional; an email need not have a recruiter_threads parent.
 organization_members joins users and organizations via a composite primary key.
 Messages/analyses/replies each also carry their own required user_id FK.

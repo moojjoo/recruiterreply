@@ -6,7 +6,7 @@ This is a source-code inventory based on the `main` branch reviewed on 2026-10-0
 
 - `frontend/`: React 19, TypeScript, Vite 8, React Router 7, Axios, Tailwind CSS 4. Routes/pages include analysis, reply, comparison, opportunities, recruiter inbox, career profile, pricing, authentication callbacks, and account/profile pages.
 - `backend/`: ASP.NET Core 10 REST API; controllers, services, repositories, models, entities, middleware, EF Core and PostgreSQL.
-- `backend/Data/RecruiterReplyDbContext.cs`: entity mappings for users, messages, analyses, generated replies, opportunities, comparisons, Gmail connections, usage records, career profiles, recruiter threads and recruiter emails.
+- `backend/Data/RecruiterReplyDbContext.cs`: entity mappings for users, messages, analyses, generated replies, opportunities, comparisons, Gmail connections, usage records, career profiles, Career Agent profiles, recruiter threads and recruiter emails.
 - `backend/Migrations/`: EF Core migrations for initial schema, Gmail, Google login, billing, recruiter autopilot, and thread drafts.
 - `infra/aws/`: Terraform, multi-environment Docker Compose, nginx routing, PostgreSQL initialization.
 - `.github/workflows/`: the active CI, security, validation, reconciliation, retention, audit, promotion, and rollback workflows are inventoried in [GITHUB_ACTIONS_WORKFLOW_INVENTORY.md](GITHUB_ACTIONS_WORKFLOW_INVENTORY.md). Existing workflows are considered working and must not be edited without a separate approved issue.
@@ -18,6 +18,7 @@ This is a source-code inventory based on the `main` branch reviewed on 2026-10-0
 - Stripe billing and usage tracking.
 - Gmail OAuth, Gmail synchronization and background polling.
 - Recruiter triage via `RecruiterPipelineService`, `RecruiterPrefilter`, `CareerRulesEngine`; Gmail labeling and suggested drafts via `RecruiterActionService`.
+- Career Agent candidate profile API, off by default in every environment; see [CAREER_AGENT_PROOF_REVIEW.md](CAREER_AGENT_PROOF_REVIEW.md).
 
 ## Runtime and security
 
