@@ -79,6 +79,17 @@ variable "managed_login_certificate_arn" {
   }
 }
 
+variable "passwordless_email_otp_enabled" {
+  description = "Dev-only pilot (#737): also offer a one-time code sent to the verified email as a first sign-in factor. Off by default."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.passwordless_email_otp_enabled || var.environment == "dev"
+    error_message = "The passwordless email code pilot is approved only for Dev."
+  }
+}
+
 resource "aws_cognito_user_pool" "application" {
   name                     = "recruiterreply-${var.environment}-application"
   deletion_protection      = "ACTIVE"
@@ -86,6 +97,22 @@ resource "aws_cognito_user_pool" "application" {
   auto_verified_attributes = ["email"]
   mfa_configuration        = "OFF"
   user_pool_tier           = "ESSENTIALS"
+
+  # Email one-time codes need the Essentials tier and are incompatible with required MFA; this
+  # pool keeps MFA off. With the pilot off the block is absent, so the plan is unchanged.
+  dynamic "sign_in_policy" {
+    for_each = var.passwordless_email_otp_enabled ? [1] : []
+    content {
+      allowed_first_auth_factors = ["PASSWORD", "EMAIL_OTP"]
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.passwordless_email_otp_enabled || var.managed_login_domain != ""
+      error_message = "The passwordless email code pilot needs the v2 managed-login domain."
+    }
+  }
 
   email_configuration {
     email_sending_account = "DEVELOPER"
@@ -131,6 +158,10 @@ resource "aws_cognito_user_pool_domain" "managed_login" {
       error_message = "A reviewed ACM certificate is required for the application managed-login domain."
     }
   }
+}
+
+output "passwordless_email_otp_enabled" {
+  value = var.passwordless_email_otp_enabled
 }
 
 output "user_pool_id" {

@@ -6,6 +6,16 @@ terraform {
   }
 }
 
+locals {
+  # #737 Dev pilot: managed login needs ALLOW_USER_AUTH for choice-based sign-in. Null leaves
+  # the existing flows untouched while the pilot is off.
+  bff_explicit_auth_flows = var.passwordless_email_otp_enabled ? [
+    "ALLOW_USER_AUTH",
+    "ALLOW_USER_SRP_AUTH",
+    "ALLOW_REFRESH_TOKEN_AUTH",
+  ] : null
+}
+
 resource "aws_cognito_resource_server" "api" {
   identifier   = var.resource_identifier
   name         = "recruiterreply-${var.environment}-api"
@@ -51,6 +61,7 @@ resource "aws_cognito_user_pool_client" "bff" {
   supported_identity_providers  = var.supported_identity_providers
   prevent_user_existence_errors = "ENABLED"
   enable_token_revocation       = true
+  explicit_auth_flows           = local.bff_explicit_auth_flows
   auth_session_validity         = 10
   access_token_validity         = 15
   id_token_validity             = 15

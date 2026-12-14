@@ -48,6 +48,17 @@ variable "supported_identity_providers" {
   }
 }
 
+variable "passwordless_email_otp_enabled" {
+  description = "Dev-only pilot (#737): let managed login offer choice-based sign-in (ALLOW_USER_AUTH) on the BFF client. Off by default; when off, the client's auth flows are not managed here."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.passwordless_email_otp_enabled || var.environment == "dev"
+    error_message = "The passwordless email code pilot is approved only for Dev."
+  }
+}
+
 variable "enable_managed_login_branding" {
   description = "Create default managed-login branding for the interactive BFF client."
   type        = bool
