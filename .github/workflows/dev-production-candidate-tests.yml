@@ -11,6 +11,7 @@ on:
       - '.github/workflows/check-dev-production-candidate.yml'
       - '.github/workflows/dev-production-candidate-tests.yml'
       - '.github/workflows/playwright-authenticated.yml'
+      - '.github/workflows/promote-prod.yml'
       - '.github/workflows/promote.yml'
 permissions:
   contents: read

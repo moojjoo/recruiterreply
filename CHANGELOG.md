@@ -6,5 +6,6 @@ No public version has been published yet.
 
 ## Unreleased
 
-- Sign-in: when a Google or email sign-in is cancelled or cannot be completed, the login page now says so and suggests what to try next.
+- Login now explains when Google or hosted sign-in could not be completed, including how to link Google to an existing account.
+- Sign-in: cancelling Google sign-in on the legacy sign-in path now returns to the login page with a message instead of an error page.
 - Fixed late or repeated billing notices that could restore an ended plan or end a current one.

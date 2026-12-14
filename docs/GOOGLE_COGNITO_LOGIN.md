@@ -58,19 +58,28 @@ alone never link accounts, and sessions for the replaced subject are rejected.
 
 ## Validation
 
+1. Confirm the target Cognito app client lists `COGNITO` and `Google`.
+2. Confirm the Google app callback exactly matches the Cognito
+   `oauth2/idpresponse` URL.
+3. Start Google from both `/login` and `/register` in Dev.
+4. Verify the callback creates only the RecruiterReply session cookie and
+   returns to `/dashboard`.
+5. Verify email login, logout, invalid state, and same-email account behavior.
+
+The repeatable, attended Dev check of steps 3 to 5 with the dedicated Google
+test account is described in [GOOGLE_LIVE_ACCEPTANCE.md](GOOGLE_LIVE_ACCEPTANCE.md).
+
 Three checks cover different things. None of them replaces another.
 
 | Check | What it proves | When it runs |
 | --- | --- | --- |
 | Synthetic tests: `CognitoGoogleSessionFlowTests` and `tests/e2e/google-signin-check.spec.ts` | New and returning sign-in, same-email refusal, app-only logout, and no token in the browser, against a synthetic provider | Every PR |
 | Dev configuration: `tests/e2e/dev-authenticated.spec.ts` | The deployed app selects Google or email in Cognito, and the legacy Google routes return 410 | After each Dev deployment |
-| Live Google sign-in: `scripts/dev-google-signin-check.cjs` | A real Google account signs in on the deployed release | When a person runs it |
+| Live Google sign-in: the attended Playwright check in [GOOGLE_LIVE_ACCEPTANCE.md](GOOGLE_LIVE_ACCEPTANCE.md), or `scripts/dev-google-signin-check.cjs` below | A real Google account signs in on the deployed release | When a person runs it |
 
-Before the first live check, confirm that the Dev Cognito app client lists `COGNITO`
-and `Google`, and that the Google app callback exactly matches the Cognito
-`oauth2/idpresponse` URL.
+### Alternative: run the live Google check with the standalone script
 
-### Run the live Google check on Dev
+Prefer the attended check in [GOOGLE_LIVE_ACCEPTANCE.md](GOOGLE_LIVE_ACCEPTANCE.md). This script is a lighter alternative that needs only Chrome and `npm ci`.
 
 You need a Google account used only for testing, with no account in Dev under the same
 email unless that account was created through Google. You also need Dev gate access and a

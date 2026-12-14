@@ -1,7 +1,7 @@
 name: Check Dev Candidate for Production (Read-Only)
 
 # Reports whether one approved SHA is the current, accepted Dev release.
-# It deploys nothing, uses no secrets, and does not gate Production yet (#800).
+# It deploys nothing and reads no secret values; Promote to Prod runs the same check (#800).
 on:
   workflow_dispatch:
     inputs:
