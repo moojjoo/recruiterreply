@@ -27,6 +27,10 @@ on:
       build_run_id:
         required: false
         type: string
+      expected_backend_digest:
+        description: Backend digest that passed exact-release Dev acceptance; Production requires a match
+        required: false
+        type: string
       api_base_url:
         required: true
         type: string
@@ -170,10 +174,14 @@ jobs:
         id: image-digest
         env:
           SHA: ${{ inputs.sha }}
+          EXPECTED_BACKEND_DIGEST: ${{ inputs.expected_backend_digest }}
         run: |
           set -euo pipefail
           DIGEST=$(aws ecr describe-images --repository-name "$BACKEND_IMAGE_NAME" --image-ids imageTag="$SHA" --query 'imageDetails[0].imageDigest' --output text)
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::Invalid ECR image digest"; exit 1; }
+          if [[ -n "$EXPECTED_BACKEND_DIGEST" && "$DIGEST" != "$EXPECTED_BACKEND_DIGEST" ]]; then
+            echo "::error::ECR digest $DIGEST for $SHA differs from the accepted digest $EXPECTED_BACKEND_DIGEST"; exit 1
+          fi
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Resolve successful build run with matching artifact

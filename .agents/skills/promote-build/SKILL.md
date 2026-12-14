@@ -1,6 +1,6 @@
 ---
 name: promote-build
-description: Promote a commit SHA already built by the Build (Dev) workflow to test or prod, without a rebuild. Use when the user says "promote to test", "promote to prod", "ship this SHA", "deploy the build that's on dev", or runs /promote-build.
+description: Promote a commit SHA already built by the Build (Dev) workflow to prod (or, until Test is retired, test), without a rebuild. Use when the user says "promote to test", "promote to prod", "ship this SHA", "deploy the build that's on dev", or runs /promote-build.
 ---
 
 # promote-build
@@ -18,8 +18,11 @@ environment — never rebuilding. That's done via `.github/workflows/promote.yml
 
 ## Steps
 
+Releases go straight from Dev to Production (#800). Test is not a release gate
+and is only promoted on an explicit request until it is retired.
+
 1. Refresh `origin/main`, then inspect the latest successful deployment in the
-   source environment. Test resolves from `dev`; production resolves from `test`.
+   source environment. Test and production both resolve from `dev`.
    Use the latest status for each deployment as authoritative, exactly as the
    workflow does. Ignore a deployment whose latest status is not `success`.
 2. Record the expected 40-character deployment SHA. Confirm a completed,
@@ -37,16 +40,19 @@ environment — never rebuilding. That's done via `.github/workflows/promote.yml
    deployment records the expected SHA. A different SHA is a release race: report
    it clearly and do not claim the expected release was promoted.
 5. Report the run URL and final result. **Do not also run promote-prod.yml in the
-   same turn** — production is a separate, deliberate action after the user has
-   verified Test.
-6. Only once the user explicitly confirms Test looks right ("looks good", "ship
-   it", "promote to prod") repeat steps 1 and 2 with `test` as the source, state
-   clearly that the next action deploys Production, and run:
+   same turn** — production is a separate, deliberate action.
+6. Only once the user explicitly authorizes Production ("ship it", "promote to
+   prod") repeat steps 1 and 2 with `dev` as the source, confirm passing
+   exact-release Dev acceptance exists for that SHA (Check Dev Candidate for
+   Production reports ELIGIBLE), state clearly that the next action deploys
+   Production, and run:
    `gh workflow run promote-prod.yml --ref main -f expected_sha=<expected-sha>`
-   Approve the protected `prod` environment only when the authenticated owner can
-   approve and the same explicit Production authorization covers the pending run.
-   After completion, confirm the new successful `prod` deployment records the
-   expected Test SHA.
+   The workflow verifies the exact Dev candidate itself and fails before promotion
+   if it differs from `expected_sha` or its acceptance evidence is missing, stale
+   or mismatched. Approve the protected `prod` environment only when the
+   authenticated owner can approve and the same explicit Production authorization
+   covers the pending run. After completion, confirm the new successful `prod`
+   deployment records the expected Dev SHA.
 
    If the Production preflight reports pending migrations, stop and review the
    generated SQL and its SHA-256 digest. Resume only with the separately approved
