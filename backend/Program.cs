@@ -284,6 +284,14 @@ builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IMessageRepository, MessageRepository>();
 builder.Services.AddScoped<IOpportunityRepository, OpportunityRepository>();
 builder.Services.AddScoped<IUsageRepository, UsageRepository>();
+// Quota exemptions are for the Dev smoke account only, so they are ignored outside Development (#855).
+builder.Services.Configure<UsageQuotaOptions>(options =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        builder.Configuration.GetSection(UsageQuotaOptions.SectionName).Bind(options);
+    }
+});
 builder.Services.AddScoped<IUsageService, UsageService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 

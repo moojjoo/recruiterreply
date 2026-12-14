@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using RecruiterReply.Entities;
 using RecruiterReply.Models;
 using RecruiterReply.Repositories;
@@ -16,17 +17,29 @@ public class UsageService : IUsageService
 
     private readonly IUsageRepository _usageRepository;
     private readonly IUserRepository _userRepository;
+    private readonly HashSet<string> _quotaExemptEmails;
 
-    public UsageService(IUsageRepository usageRepository, IUserRepository userRepository)
+    public UsageService(
+        IUsageRepository usageRepository,
+        IUserRepository userRepository,
+        IOptions<UsageQuotaOptions>? options = null)
     {
         _usageRepository = usageRepository;
         _userRepository = userRepository;
+        _quotaExemptEmails = (options?.Value.QuotaExemptEmails ?? string.Empty)
+            .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public async Task EnsureWithinQuotaAsync(Guid userId, string feature, CancellationToken cancellationToken = default)
     {
         var user = await _userRepository.GetByIdAsync(userId, cancellationToken)
             ?? throw new InvalidOperationException("User not found.");
+
+        if (_quotaExemptEmails.Contains(user.Email))
+        {
+            return;
+        }
 
         var limit = PlanLimits.GetLimit(user.SubscriptionTier, feature);
         if (limit is null)
