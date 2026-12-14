@@ -462,6 +462,169 @@ public class BillingServiceTests
         Assert.False(user.SubscriptionCancelAtPeriodEnd);
     }
 
+    // ----- HandleWebhookAsync: mode check, duplicates and out-of-order delivery -----
+
+    private static string SubscriptionEvent(string type, string subscriptionId, string status, string eventId = "evt_1", bool live = false) => $$"""
+        {
+          "id": "{{eventId}}", "object": "event", "request": null, "api_version": "2025-04-30.basil",
+          "livemode": {{(live ? "true" : "false")}}, "type": "{{type}}",
+          "data": { "object": {
+            "id": "{{subscriptionId}}", "object": "subscription", "customer": "cus_123", "status": "{{status}}",
+            "items": { "object": "list", "data": [
+              { "id": "si_1", "object": "subscription_item", "current_period_end": 1893456000,
+                "price": { "id": "price_professional_test", "object": "price" } } ] } } }
+        }
+        """;
+
+    private static Mock<IStripeClient> StripeReturningSubscription(string subscriptionId, string status)
+    {
+        var client = new Mock<IStripeClient>();
+        client
+            .Setup(c => c.RequestAsync<Subscription>(
+                HttpMethod.Get, It.Is<string>(p => p.Contains(subscriptionId)), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Subscription
+            {
+                Id = subscriptionId,
+                Status = status,
+                Items = new StripeList<SubscriptionItem> { Data = [new SubscriptionItem { Price = new Price { Id = "price_recruiterpro_test" } }] },
+            });
+        return client;
+    }
+
+    private static Task SendAsync(BillingService sut, string payload) =>
+        sut.HandleWebhookAsync(payload, StripeSignatureHelper.BuildSignatureHeader(payload, WebhookSecret));
+
+    private UserEntity KnownCustomer(string tier, string? status, string? subscriptionId)
+    {
+        var user = BuildUser(stripeCustomerId: "cus_123");
+        user.SubscriptionTier = tier;
+        user.SubscriptionStatus = status;
+        user.StripeSubscriptionId = subscriptionId;
+        _userRepository.Setup(r => r.GetByStripeCustomerIdAsync("cus_123", It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        _userRepository.Setup(r => r.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        return user;
+    }
+
+    [Theory]
+    [InlineData("sk_live_synthetic", false)]
+    [InlineData("rk_live_synthetic", false)]
+    [InlineData("sk_test_synthetic", true)]
+    [InlineData("rk_test_synthetic", true)]
+    public async Task HandleWebhookAsync_WithEventFromOtherStripeMode_IsRejectedWithoutChanges(string secretKey, bool liveEvent)
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var sut = CreateSut(BuildConfig(new() { ["Stripe:SecretKey"] = secretKey }));
+
+        await Assert.ThrowsAsync<StripeException>(() =>
+            SendAsync(sut, SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled", live: liveEvent)));
+
+        Assert.Equal(PlanTiers.Professional, user.SubscriptionTier);
+        _userRepository.Verify(r => r.UpdateAsync(It.IsAny<UserEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("sk_live_synthetic", true)]
+    [InlineData("sk_test_synthetic", false)]
+    public async Task HandleWebhookAsync_WithEventFromConfiguredStripeMode_IsProcessed(string secretKey, bool liveEvent)
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var sut = CreateSut(BuildConfig(new() { ["Stripe:SecretKey"] = secretKey }));
+
+        await SendAsync(sut, SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled", live: liveEvent));
+
+        Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_StaleUpdateAfterCancellation_DoesNotRestoreThePlan()
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_123", "canceled").Object);
+
+        await SendAsync(sut, SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled", "evt_deleted"));
+        var cancellation = user.SubscriptionCancellationEventId;
+        await SendAsync(sut, SubscriptionEvent("customer.subscription.updated", "sub_123", "active", "evt_older"));
+
+        Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+        Assert.Equal("canceled", user.SubscriptionStatus);
+        Assert.Null(user.StripeSubscriptionId);
+        Assert.NotNull(cancellation);
+        Assert.Equal(cancellation, user.SubscriptionCancellationEventId);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_UpdateForNewSubscriptionAfterCancellation_AppliesCurrentStripeState()
+    {
+        var user = KnownCustomer(PlanTiers.Free, "canceled", null);
+        user.SubscriptionCancellationEventId = Guid.NewGuid();
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_new", "active").Object);
+
+        await SendAsync(sut, SubscriptionEvent("customer.subscription.updated", "sub_new", "trialing"));
+
+        Assert.Equal("sub_new", user.StripeSubscriptionId);
+        Assert.Equal("active", user.SubscriptionStatus);
+        Assert.Equal(PlanTiers.RecruiterPro, user.SubscriptionTier);
+        Assert.Null(user.SubscriptionCancellationEventId);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_LateDeletionOfOldSubscription_KeepsTheCurrentPlan()
+    {
+        var user = KnownCustomer(PlanTiers.RecruiterPro, "active", "sub_new");
+
+        await SendAsync(CreateSut(), SubscriptionEvent("customer.subscription.deleted", "sub_old", "canceled"));
+
+        Assert.Equal(PlanTiers.RecruiterPro, user.SubscriptionTier);
+        Assert.Equal("sub_new", user.StripeSubscriptionId);
+        Assert.Null(user.SubscriptionCancellationEventId);
+        _userRepository.Verify(r => r.UpdateAsync(It.IsAny<UserEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_CancellationResentAfterClaim_DoesNotCreateAnotherCancellation()
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var payload = SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled");
+        var sut = CreateSut();
+
+        await SendAsync(sut, payload);
+        Assert.NotNull(user.SubscriptionCancellationEventId);
+        user.SubscriptionCancellationEventId = null; // Claimed by the browser.
+        await SendAsync(sut, payload);
+
+        Assert.Null(user.SubscriptionCancellationEventId);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_DeletionForAccountWithoutAPlan_IsNotACancellation()
+    {
+        var user = KnownCustomer(PlanTiers.Free, null, null);
+
+        await SendAsync(CreateSut(), SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled"));
+
+        Assert.Null(user.SubscriptionCancellationEventId);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_CheckoutResentAfterCancellation_DoesNotRestoreThePlan()
+    {
+        var user = KnownCustomer(PlanTiers.Free, "canceled", null);
+        var payload = $$"""
+            {
+              "id": "evt_checkout", "object": "event", "request": null, "api_version": "2025-04-30.basil",
+              "type": "checkout.session.completed",
+              "data": { "object": { "id": "cs_1", "object": "checkout.session", "client_reference_id": "{{user.Id}}",
+                "customer": "cus_123", "subscription": "sub_123", "metadata": { "tier": "professional" } } }
+            }
+            """;
+
+        await SendAsync(CreateSut(stripeClient: StripeReturningSubscription("sub_123", "canceled").Object), payload);
+
+        Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+        Assert.Null(user.StripeSubscriptionId);
+        _userRepository.Verify(r => r.UpdateAsync(It.IsAny<UserEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ----- HandleWebhookAsync: checkout.session.completed -----
 
     [Fact]

@@ -126,6 +126,16 @@ public class BillingController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Lets the signed-in browser count its own verified cancellation once. Nothing identifying is returned.
+    /// </summary>
+    [HttpPost("cancellation-event/claim")]
+    public async Task<IActionResult> ClaimCancellationEvent([FromBody] ClaimCancellationEventRequest request, CancellationToken ct)
+    {
+        var claimed = await _billingService.ClaimCancellationEventAsync(User.GetRequiredUserId(), request.EventId, ct);
+        return Ok(new ClaimCancellationEventResponse { Claimed = claimed });
+    }
+
     [HttpGet("usage")]
     public async Task<IActionResult> GetUsage(CancellationToken ct)
     {

@@ -105,6 +105,16 @@ public class PortalSessionResponse
     public string Url { get; set; } = string.Empty;
 }
 
+public class ClaimCancellationEventRequest
+{
+    public Guid EventId { get; set; }
+}
+
+public class ClaimCancellationEventResponse
+{
+    public bool Claimed { get; set; }
+}
+
 public class FeatureUsageStatus
 {
     public string Feature { get; set; } = string.Empty;

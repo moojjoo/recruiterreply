@@ -51,7 +51,6 @@ export const LoginForm: React.FC = () => {
     setGoogleLoading(true);
     try {
       const response = await authService.cognitoLoginStart();
-      trackProductEvent("login", { method: "cognito" });
       window.location.href = response.data.authorizationUrl;
     } catch {
       showToast("Login is currently unavailable.", "error");
@@ -63,7 +62,6 @@ export const LoginForm: React.FC = () => {
     setGoogleLoading(true);
     try {
       const response = await authService.cognitoLoginStart("Google");
-      trackProductEvent("login", { method: "google" });
       window.location.href = response.data.authorizationUrl;
     } catch {
       showToast("Google login is currently unavailable.", "error");

@@ -36,6 +36,20 @@ public class BillingControllerTests
         Assert.Equal("https://checkout.stripe.com/pay/cs_1", response.Url);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaimCancellationEvent_ClaimsOnlyForTheSignedInUser(bool claimed)
+    {
+        var eventId = Guid.NewGuid();
+        _billingService.Setup(s => s.ClaimCancellationEventAsync(_userId, eventId, It.IsAny<CancellationToken>())).ReturnsAsync(claimed);
+
+        var result = await _sut.ClaimCancellationEvent(new ClaimCancellationEventRequest { EventId = eventId }, CancellationToken.None);
+
+        var response = Assert.IsType<ClaimCancellationEventResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal(claimed, response.Claimed);
+    }
+
     [Fact]
     public async Task CreateCheckoutSession_OnArgumentException_Returns400()
     {
