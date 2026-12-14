@@ -12,9 +12,14 @@ Use this runbook independently for Dev and Test. Production is out of scope unle
 Each destination must use Stripe API version `2025-04-30.basil` and subscribe to exactly:
 
 - `checkout.session.completed`
+- `customer.subscription.created`
 - `customer.subscription.deleted`
 - `customer.subscription.updated`
 - `invoice.paid`
+- `invoice.payment_failed`
+- `refund.created`
+
+`customer.subscription.created`, `invoice.payment_failed` and `refund.created` feed only the revenue reconciliation ledger (#655); they never change a user's plan. Deployed code that predates them answers them with HTTP 200 and ignores them, so adding them before deployment is safe.
 
 The frontend domains (`dev.recruiterreply.com` and `test.recruiterreply.com`) are protected browser surfaces. Do not configure Stripe to use them. Do not use the nonexistent hyphenated domains (`dev-recruiterreply.com` or `test-recruiterreply.com`).
 

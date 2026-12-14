@@ -74,6 +74,13 @@ test.describe('deployed Dev authenticated smoke', () => {
     });
   });
 
+  test('owner revenue report stays hidden from a regular account', async ({ devPage: page }) => {
+    // Only configured owner accounts may read aggregate billing economics (#655).
+    expect((await getFromApi(page, '/api/billing/economics')).status).toBe(404);
+    await openDevPage(page, '/owner/revenue');
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  });
+
   test('API documentation loads', async ({ devPage: page }) => {
     await openDevPage(page, '/api/swagger/index.html');
     await expect(page.getByRole('heading', { name: /RecruiterReply/ }).first()).toBeVisible();

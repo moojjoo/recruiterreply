@@ -256,6 +256,8 @@ if (string.IsNullOrWhiteSpace(openAiKey))
     openAiKey = "sk-proj-NOT_CONFIGURED";
 }
 var openAiModel = builder.Configuration["OpenAI:Model"];
+builder.Services.AddSingleton(sp => new AiModelPrices(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<IAiUsageRecorder, AiUsageRecorder>();
 var openAiProvider = builder.Configuration["OpenAI:Provider"];
 if (string.Equals(openAiProvider, "deterministic", StringComparison.OrdinalIgnoreCase))
 {
@@ -264,7 +266,8 @@ if (string.Equals(openAiProvider, "deterministic", StringComparison.OrdinalIgnor
 else
 {
     builder.Services.AddSingleton<IOpenAIService>(sp =>
-        new OpenAIService(openAiKey, sp.GetRequiredService<ILogger<OpenAIService>>(), model: openAiModel));
+        new OpenAIService(openAiKey, sp.GetRequiredService<ILogger<OpenAIService>>(), model: openAiModel,
+            usageRecorder: sp.GetRequiredService<IAiUsageRecorder>()));
 }
 
 // Configure Stripe billing (test-mode key until the account goes live). No-op if unset —
@@ -293,7 +296,10 @@ builder.Services.Configure<UsageQuotaOptions>(options =>
     }
 });
 builder.Services.AddScoped<IUsageService, UsageService>();
+builder.Services.AddScoped<IStripeBillingLedger, StripeBillingLedger>();
+builder.Services.AddScoped<IAiCostSource, AiCostSource>();
 builder.Services.AddScoped<IBillingService, BillingService>();
+builder.Services.AddScoped<ISubscriptionEconomicsService, SubscriptionEconomicsService>();
 
 // Add Gmail recruiting agent services
 builder.Services.Configure<GmailOptions>(builder.Configuration.GetSection("Gmail"));
@@ -364,6 +370,19 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<BffCsrfMiddleware>();
 app.UseAuthorization();
+// Attribute model cost in this request to the signed-in user's plan (#655).
+app.Use(async (context, next) =>
+{
+    if (Guid.TryParse(context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var aiUserId))
+    {
+        using (AiUsageAttribution.Begin(aiUserId))
+        {
+            await next();
+        }
+        return;
+    }
+    await next();
+});
 // Documentation middleware runs only after private-origin validation, its
 // explicit Application authentication guard, and the normal auth pipeline.
 // Production remains hard-disabled even if configuration enables the flag.

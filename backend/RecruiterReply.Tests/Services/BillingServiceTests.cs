@@ -901,4 +901,70 @@ public class BillingServiceTests
         Assert.Equal(new DateTime(2027, 2, 1, 0, 0, 0, DateTimeKind.Utc), user.SubscriptionCurrentPeriodEnd);
         _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    // ----- HandleWebhookAsync: revenue reconciliation ledger (#655) -----
+
+    private async Task<(Mock<RecruiterReply.Repositories.IStripeBillingLedger> Ledger, Exception? Error)> DeliverToLedgerAsync(string payload)
+    {
+        var ledger = new Mock<RecruiterReply.Repositories.IStripeBillingLedger>();
+        ledger.Setup(l => l.RecordAsync(It.IsAny<StripeBillingFact>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var sut = new BillingService(_userRepository.Object, BuildConfig(), NullLogger<BillingService>.Instance, billingLedger: ledger.Object);
+        var error = await Record.ExceptionAsync(() =>
+            sut.HandleWebhookAsync(payload, StripeSignatureHelper.BuildSignatureHeader(payload, WebhookSecret)));
+        return (ledger, error);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_RecordsSubscriptionStateEvenForUnmappedCustomer()
+    {
+        _userRepository.Setup(r => r.GetByStripeCustomerIdAsync("cus_123", It.IsAny<CancellationToken>())).ReturnsAsync((UserEntity?)null);
+
+        var (ledger, error) = await DeliverToLedgerAsync(SubscriptionEvent("customer.subscription.updated", "sub_1", "active", "evt_state"));
+
+        Assert.Null(error);
+        ledger.Verify(l => l.RecordAsync(It.Is<StripeBillingFact>(f =>
+            f.StripeEventId == "evt_state" && f.FactType == StripeBillingFactTypes.SubscriptionState
+            && f.SubscriptionStatus == "active" && f.Plan == PlanTiers.Professional && !f.Livemode), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_RecordsCreatedSubscriptionWithoutChangingEntitlements()
+    {
+        var (ledger, error) = await DeliverToLedgerAsync(SubscriptionEvent("customer.subscription.created", "sub_1", "trialing", "evt_created"));
+
+        Assert.Null(error);
+        _userRepository.Verify(r => r.UpdateAsync(It.IsAny<UserEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+        ledger.Verify(l => l.RecordAsync(It.Is<StripeBillingFact>(f => f.SubscriptionStatus == "trialing"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_DoesNotRecordUnhandledEventTypes()
+    {
+        var (ledger, error) = await DeliverToLedgerAsync(SubscriptionEvent("customer.subscription.paused", "sub_1", "paused", "evt_paused"));
+
+        Assert.Null(error);
+        ledger.Verify(l => l.RecordAsync(It.IsAny<StripeBillingFact>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_DoesNotRecordWhenEntitlementUpdateFails()
+    {
+        _userRepository.Setup(r => r.GetByStripeCustomerIdAsync("cus_123", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("database unavailable"));
+
+        var (ledger, error) = await DeliverToLedgerAsync(SubscriptionEvent("customer.subscription.updated", "sub_1", "active", "evt_retry"));
+
+        Assert.IsType<InvalidOperationException>(error);
+        ledger.Verify(l => l.RecordAsync(It.IsAny<StripeBillingFact>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("sk_test_x", false)]
+    [InlineData("rk_live_x", true)]
+    [InlineData(null, null)]
+    public void ConfiguredLivemode_FollowsTheSecretKeyMode(string? key, bool? expected)
+    {
+        var sut = CreateSut(BuildConfig(new Dictionary<string, string?> { ["Stripe:SecretKey"] = key }));
+        Assert.Equal(expected, sut.ConfiguredLivemode());
+    }
 }
