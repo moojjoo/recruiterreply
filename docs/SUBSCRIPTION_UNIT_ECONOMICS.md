@@ -23,24 +23,52 @@ This document defines the reporting contract for issue #655. Stripe-authoritativ
 
 Cash collected is separate from contracted MRR/ARR. Different currencies are never summed without an explicit, versioned foreign-exchange policy.
 
-## Foundation behavior
+## Source of truth and ledger
 
-The deterministic calculator accepts normalized synthetic facts containing event ID, billing object ID, subscription ID, UTC occurrence time, environment, plan, currency, amount, and optional contracted monthly amount. It filters one environment; deduplicates webhook and invoice/refund IDs; orders lifecycle state by occurrence time rather than delivery time; keeps cash separate from recurring value; reports currencies separately; and returns nullable values plus stable warnings for unavailable inputs.
+Stripe is the source of truth for revenue. Every signed Stripe webhook the app handles is reduced to one row in `stripe_billing_events` (migration `20261214200000_AddStripeBillingEvents`, additive). A row holds the Stripe event ID, event type, Stripe mode (`livemode`), the Stripe event's own creation time in UTC (`occurred_at`), the fact type, the Stripe object ID, the subscription ID, subscription status, plan, currency, amount, and normalized monthly contract value. It holds no customer ID, email, payment method, or raw payload.
 
-The offline calculator can show collected cash less known refunds and known AI costs as a cash subtotal. That is not contribution margin, even when all three cash-subtotal inputs are present. Actual contribution margin remains unknown until recognized revenue, Stripe fees, and defined variable costs are also available.
+| Stripe event | Ledger fact | Changes entitlements? |
+| --- | --- | --- |
+| `customer.subscription.created` / `.updated` / `.deleted` | `subscription_state` (deleted is recorded as `canceled`) | updated and deleted do; created does not |
+| `invoice.paid` (positive, paid, subscription invoice only) | `invoice_paid` | no |
+| `invoice.payment_failed` (subscription invoice) | `invoice_payment_failed` | no |
+| `refund.created` (not failed or canceled) | `refund` | no |
+| `checkout.session.completed` | none: checkout completion is not revenue | yes |
 
-Synthetic tests use invented identifiers and amounts only. They do not establish correctness of live Stripe configuration or customer figures.
+Deduplication and ordering:
 
-## Current gaps and warnings
+- The event ID is the primary key, so a retried or concurrent delivery is stored once.
+- `invoice_paid` and `refund` are also unique by Stripe object ID, so the same invoice under two event IDs, or from a backfill, counts once.
+- A row is written only after the entitlement change succeeds. If that fails, the webhook returns an error, Stripe retries, and the retry records the fact.
+- Reports order subscription state by Stripe occurrence time, not delivery time, so a late `active` update cannot undo a later cancellation.
 
-The current `stripe_paid_invoices` table records positive invoice amount, currency, event ID, customer ID, and processing time with invoice-ID idempotency. It lacks subscription ID, plan, Stripe event occurrence time, environment/mode, refunds, and failed-payment recovery. `usage_records` stores feature counts but not model, tokens, or cost. Refund, AI-cost, margin, churn, conversion, and CAC values must therefore remain unknown until their complete sources exist.
+Contract value: monthly prices count at face value and annual prices are divided by 12. If a subscription has a discount or an unsupported interval, its value is unknown (`CONTRACT_VALUE_INCOMPLETE`) rather than overstated. Paid active means Stripe status `active` or `past_due`. Trials and other states carry no contract value.
+
+## Owner dashboard
+
+`GET /api/billing/economics?months=6` (2–24 months) returns the current month to date, the prior month, a monthly trend, the ledger coverage start, and data freshness (latest Stripe occurrence time). `POST /api/billing/economics/backfill` records current Stripe state for every subscription plus all paid subscription invoices and refunds, so history before the ledger existed is covered. It is safe to repeat. The frontend page is `/owner/revenue`.
+
+Access: only user IDs listed in `Billing:ReportOwnerUserIds` (comma-separated, set in the environment's AWS secret). Everyone else gets 404. Responses are aggregates only. The report uses the Stripe mode of `Stripe:SecretKey`, so a Dev database never reports live data and the reverse.
+
+Truthfulness rules: a period that starts before the ledger's coverage carries `LEDGER_COVERAGE_PARTIAL` and keeps unknown values unknown. Once covered, an empty sum is a true zero. Unknown values show as "Unknown" in the UI, never as 0.
+
+## Calculator behavior
+
+The deterministic calculator filters one environment; deduplicates webhook and invoice/refund IDs; orders lifecycle state by occurrence time; keeps cash separate from recurring value; reports currencies separately; refuses to sum MRR across currencies (`CONTRACT_MULTIPLE_CURRENCIES`); counts trials started, failed subscription invoices and how many were paid by period end; and breaks paid active, MRR and cash down by plan.
+
+The cash subtotal (cash less refunds less AI cost) is not contribution margin. Contribution margin stays unknown until recognized revenue, Stripe fees, and defined variable costs exist.
+
+## Current gaps
+
+- AI cost: `usage_records` stores feature counts only, not model, tokens or cost, so AI cost and margin by plan are reported as unknown (`AI_COST_DATA_UNAVAILABLE`). Capturing per-call token usage with a versioned price table is the next slice.
+- Refunds are not yet attributed to a plan (shown under "unknown plan").
+- Activation, NRR, ARPPU, CAC and recognized revenue are defined above but not computed yet.
 
 ## Remaining delivery slices
 
-1. Separately review an additive durable event schema with environment isolation, opaque internal joins, UTC Stripe occurrence time, subscription ID, plan, and uniqueness. Follow `docs/DATABASE_MIGRATION_POLICY.md`.
-2. Add signed Stripe test-mode fixtures for subscription state, invoices, refunds, failures/recovery, cancellations, duplicates, and out-of-order delivery.
-3. Add model/token cost capture and a versioned cost table without exposing customer or production data.
-4. Build an owner-only aggregate query/API and dashboard with current/prior periods, trend, and freshness; authorization and billing-read restrictions require security review.
-5. Validate figures with the owner. Finance commentary may use only approved aggregates or synthetic data.
+1. Model/token cost capture and a versioned cost table, then AI cost and margin by plan.
+2. Refund-to-plan attribution through the refunded invoice.
+3. Activation, NRR, ARPPU and CAC once their sources exist.
+4. Owner validation of figures against the Stripe Dashboard.
 
 GA4 stays production-host-only, consent-aware, and non-authoritative for revenue. Analytics and reports must not contain payment credentials, raw webhook payloads, customer content, or full payment identifiers.

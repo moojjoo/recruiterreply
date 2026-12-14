@@ -293,7 +293,9 @@ builder.Services.Configure<UsageQuotaOptions>(options =>
     }
 });
 builder.Services.AddScoped<IUsageService, UsageService>();
+builder.Services.AddScoped<IStripeBillingLedger, StripeBillingLedger>();
 builder.Services.AddScoped<IBillingService, BillingService>();
+builder.Services.AddScoped<ISubscriptionEconomicsService, SubscriptionEconomicsService>();
 
 // Add Gmail recruiting agent services
 builder.Services.Configure<GmailOptions>(builder.Configuration.GetSection("Gmail"));

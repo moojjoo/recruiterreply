@@ -6,4 +6,5 @@ No public version has been published yet.
 
 ## Unreleased
 
+- Added an owner-only revenue report with recurring revenue, paid subscriptions, trials, refunds and failed-payment recovery, reconciled from Stripe.
 - Fixed late or repeated billing notices that could restore an ended plan or end a current one.
