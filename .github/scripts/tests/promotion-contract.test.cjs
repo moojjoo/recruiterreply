@@ -13,20 +13,19 @@ const {
 const root = join(__dirname, '../..');
 const skill = readFileSync(join(root, '../.agents/skills/promote-build/SKILL.md'), 'utf8');
 const workflows = {
-  'promote-test.yml': readFileSync(join(root, 'workflows/promote-test.yml'), 'utf8'),
   'promote-prod.yml': readFileSync(join(root, 'workflows/promote-prod.yml'), 'utf8'),
 };
 
 test('promotion instructions use only declared workflow_dispatch inputs', () => {
   assert.deepEqual(unsupportedDispatchInputs(skill, workflows), []);
   assert.deepEqual(documentedDispatches(skill), [
-    {workflow: 'promote-test.yml', inputs: ['expected_sha']},
     {workflow: 'promote-prod.yml', inputs: ['expected_sha']},
   ]);
 });
 
 test('promotion instructions preserve environment provenance and separate approval', () => {
-  assert.match(skill, /Test and production both resolve from `dev`/);
+  assert.match(skill, /Production resolves from `dev`/);
+  assert.doesNotMatch(skill, /promote-test\.yml/);
   assert.match(skill, /exact-release Dev acceptance/);
   assert.match(skill, /different SHA is a release race/);
   assert.match(skill, /fails before promotion\s+if it differs from `expected_sha`/);
@@ -41,15 +40,6 @@ test('promotion wrappers fail closed on invalid or stale expected SHAs before re
     assert.match(workflow, /expected_sha:\n\s+description:/, name);
     assert.match(workflow, /expected_sha:\n(?:.|\n)*?required: true/, name);
   }
-  const testWorkflow = workflows['promote-test.yml'];
-  assert.match(testWorkflow, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \}\}/);
-  assert.match(testWorkflow, /\^\[a-f0-9\]\{40\}\$/);
-  assert.match(testWorkflow, /if \(deployment\.sha !== expectedSha\)/);
-  assert.match(testWorkflow, /core\.setFailed\(`Release race:/);
-  assert.ok(
-    testWorkflow.indexOf('deployment.sha !== expectedSha') < testWorkflow.indexOf("core.setOutput('sha'"),
-    'promote-test.yml must enforce the expected SHA before exposing it to the reusable promotion',
-  );
 });
 
 test('Production promotes straight from exact-release Dev acceptance, never from Test', () => {

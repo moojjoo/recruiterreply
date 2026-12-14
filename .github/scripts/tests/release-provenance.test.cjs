@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
+const {existsSync, readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const test = require('node:test');
 
@@ -36,7 +36,6 @@ test('build records an aggregate release manifest and promotion verifies it', ()
 test('all shared-host promotions use one non-canceling lock', () => {
   assert.match(promote, /group: recruiterreply-shared-host-promotions/);
   assert.match(promote, /cancel-in-progress: false/);
-  assert.doesNotMatch(readFileSync(join(root, 'workflows/promote-test.yml'), 'utf8'), /group: promote-test/);
   assert.doesNotMatch(readFileSync(join(root, 'workflows/promote-prod.yml'), 'utf8'), /group: promote-prod/);
 });
 
@@ -55,11 +54,10 @@ test('deployed release manifests bind the exact workflow run attempt', () => {
   assert.match(promote, /GITHUB_RUN_ATTEMPT/);
 });
 
-test('Dev and Test promotions configure the runtime frontend for Cognito auth', () => {
+test('Dev promotion configures the runtime frontend for Cognito auth', () => {
   const buildWorkflow = readFileSync(join(root, 'workflows/build.yml'), 'utf8');
-  const testWorkflow = readFileSync(join(root, 'workflows/promote-test.yml'), 'utf8');
   assert.match(buildWorkflow, /auth_mode: cookie/);
-  assert.match(testWorkflow, /auth_mode: cookie/);
+  assert.equal(existsSync(join(root, 'workflows/promote-test.yml')), false, 'Test promotion is retired (#831)');
   assert.match(promote, /__RUNTIME_AUTH_MODE__/);
   assert.match(promote, /AUTH_MODE must be cookie or legacy/);
 });

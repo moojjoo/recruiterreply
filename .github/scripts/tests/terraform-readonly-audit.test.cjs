@@ -8,7 +8,6 @@ const path = require('node:path');
 
 const workflows = path.resolve(__dirname, '../../workflows');
 const audit = fs.readFileSync(path.join(workflows, 'terraform-readonly-audit.yml'), 'utf8');
-const promotion = fs.readFileSync(path.join(workflows, 'promote-test.yml'), 'utf8');
 const auditPolicy = fs.readFileSync(
   path.resolve(__dirname, '../../../infra/aws/terraform/global/terraform_audit_role.tf'),
   'utf8',
@@ -117,11 +116,6 @@ test('RR-709 managed-login checks use Terraform-supported set equality', () => {
     applicationManagedLogin,
     /toset\(keys\(var\.private_environment_application_managed_login_domains\)\)\s*==\s*var\.cognito_bff_managed_login_branding_environments/,
   );
-});
-
-test('Test promotion no longer invokes the Node 20 AWS action', () => {
-  assert.match(promotion, /aws-actions\/configure-aws-credentials@[0-9a-f]{40} # v6/);
-  assert.doesNotMatch(promotion, /aws-actions\/configure-aws-credentials@v4/);
 });
 
 test('Terraform audit policy grants only the required metadata reads', () => {

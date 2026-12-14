@@ -679,18 +679,6 @@ jobs:
         run: |
           node .github/scripts/private-dev-smoke.cjs
 
-      - name: Verify private Test frontend deployment
-        if: inputs.environment == 'test' && steps.idempotency.outputs.already_deployed != 'true'
-        env:
-          API_BASE_URL: ${{ inputs.api_base_url }}
-          S3_FRONTEND_BUCKET: ${{ vars.S3_FRONTEND_BUCKET }}
-          TEST_COGNITO_DOMAIN: ${{ vars.TEST_COGNITO_DOMAIN }}
-          TEST_COGNITO_CLIENT_ID: ${{ vars.TEST_COGNITO_CLIENT_ID }}
-          TEST_CLOUDFRONT_DOMAIN: ${{ vars.TEST_CLOUDFRONT_DOMAIN }}
-        run: |
-          node --test .github/scripts/tests/private-test-smoke.test.cjs .github/scripts/tests/private-dev-smoke.test.cjs
-          node .github/scripts/private-test-smoke.cjs
-
       - name: Smoke test deployed frontend
         if: inputs.environment == 'prod' && steps.idempotency.outputs.already_deployed != 'true'
         env:

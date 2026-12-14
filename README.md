@@ -42,7 +42,7 @@ Parallel agents may work on independent, approved issues. Each issue uses its ow
 
 Repository automation does not grant itself authority to merge or deploy. Owner authorization, current-head checks, branch protection, environment approvals, and the protected execution workflow remain authoritative. A label, PR body, agent instruction, or successful verification run is not a substitute for the required owner-authenticated command or GitHub protection rules.
 
-Feature-branch and pull-request runs verify changes but do not release them. Dev and Test releases originate from verified commits on `main` through the existing workflows. A release is not treated as deployed merely because CI or a build passed: the environment deployment, immutable release identity, and required smoke or boundary verification must succeed for the same SHA. Production remains a separate, explicit promotion with its own approval gates. See [release promotion controls](docs/RELEASE_PROMOTION.md) and the [workflow inventory](docs/GITHUB_ACTIONS_WORKFLOW_INVENTORY.md).
+Feature-branch and pull-request runs verify changes but do not release them. Dev releases originate from verified commits on `main` through the existing workflows. A release is not treated as deployed merely because CI or a build passed: the environment deployment, immutable release identity, and required smoke or boundary verification must succeed for the same SHA. Production remains a separate, explicit promotion with its own approval gates. See [release promotion controls](docs/RELEASE_PROMOTION.md) and the [workflow inventory](docs/GITHUB_ACTIONS_WORKFLOW_INVENTORY.md).
 
 ### Accessibility
 
@@ -127,17 +127,15 @@ The repository builds once and promotes the same verified commit artifacts betwe
 1. Pull requests and feature-branch pushes run verification checks only; they cannot deploy an environment.
 2. A merge to `main` runs [Build and Deploy to Dev](.github/workflows/build.yml), which verifies, builds the backend image and frontend artifact, and deploys that exact SHA to Dev when enabled. Dev is complete only after the deployment and its required verification succeed.
 3. [Promote to Prod](.github/workflows/promote-prod.yml) is a separate manual workflow. It promotes the latest Dev release straight to Production, without a Test stage or a rebuild, only when that exact SHA and backend digest passed Dev deployment and exact-release Dev acceptance. Production requires separate explicit authorization and environment approval.
-4. [Promote to Test](.github/workflows/promote-test.yml) is no longer part of the release path and remains only until Test is retired.
 
 A successful verification or build is not proof of deployment. GitHub deployment status and the workflow's release manifest, release-identity checks, and required smoke/boundary evidence establish whether a specific SHA reached an environment.
 
 Environment URLs:
 
 - Dev: https://dev.recruiterreply.com
-- Test: https://test.recruiterreply.com
 - Production: https://recruiterreply.com
 
-Read [docs/DEVELOPMENT_WORKFLOW.md](docs/DEVELOPMENT_WORKFLOW.md), [docs/RELEASE_PROMOTION.md](docs/RELEASE_PROMOTION.md), and [docs/SHARED_EC2_OPERATIONS_RUNBOOK.md](docs/SHARED_EC2_OPERATIONS_RUNBOOK.md) before changing or promoting a release. Test and Production always require separate explicit authorization.
+Read [docs/DEVELOPMENT_WORKFLOW.md](docs/DEVELOPMENT_WORKFLOW.md), [docs/RELEASE_PROMOTION.md](docs/RELEASE_PROMOTION.md), and [docs/SHARED_EC2_OPERATIONS_RUNBOOK.md](docs/SHARED_EC2_OPERATIONS_RUNBOOK.md) before changing or promoting a release. Production always requires separate explicit authorization. Test is retired (#831).
 
 ## Data and security guidance
 

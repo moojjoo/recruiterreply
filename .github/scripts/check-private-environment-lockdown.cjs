@@ -36,9 +36,6 @@ assert.match(backendAuth, /FixedTimeEquals/);
 const edgeSigner = fs.readFileSync(path.join(__dirname, '../../infra/aws/edge/private-auth/viewer-request.cjs'), 'utf8');
 assert.match(edgeSigner, /signApiOriginRequest/);
 assert.match(edgeSigner, /apiOriginSigningKey/);
-const promoteTest = fs.readFileSync(path.join(__dirname, '../workflows/promote-test.yml'), 'utf8');
-assert.match(promoteTest, /api_base_url:\s*\/api\b/);
-assert.match(promoteTest, /api_url:\s*https:\/\/test\.recruiterreply\.com\b/);
 assert.equal(frontend.includes('\\n  #'), false, 'Terraform contains escaped newline text in a comment');
 assert.match(frontend, /for_each\s*=\s*aws_s3_bucket\.this/,
   'CloudFront distribution set changed: review this safeguard');

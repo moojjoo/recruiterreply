@@ -97,8 +97,6 @@ test('every caller grants everything its reusable workflow requests', () => {
     'build.yml#deploy-dev -> promote.yml',
     'build.yml#dispatch-dev-acceptance -> dispatch-lower-acceptance.yml',
     'promote-prod.yml#promote -> promote.yml',
-    'promote-test.yml#dispatch-test-acceptance -> dispatch-lower-acceptance.yml',
-    'promote-test.yml#promote -> promote.yml',
     'rollback-prod.yml#rollback -> promote.yml',
   ]);
   const references = Object.values(workflows).join('\n')

@@ -8,7 +8,6 @@ const root = join(__dirname, '../..');
 const build = readFileSync(join(root, 'workflows/build.yml'), 'utf8');
 const promote = readFileSync(join(root, 'workflows/promote.yml'), 'utf8');
 const dispatcher = readFileSync(join(root, 'workflows/dispatch-lower-acceptance.yml'), 'utf8');
-const promoteTest = readFileSync(join(root, 'workflows/promote-test.yml'), 'utf8');
 const authenticated = readFileSync(join(root, 'workflows/playwright-authenticated.yml'), 'utf8');
 const authenticatedSetup = readFileSync(join(root, '../tests/e2e/authenticated/auth.setup.ts'), 'utf8');
 
@@ -94,7 +93,7 @@ test('Dev no-op promotions never dispatch acceptance for an undeployed rebuilt d
   assert.ok(start >= 0);
   const dispatch = dispatcher.slice(start);
   const condition = dispatch.match(/\n        if: ([^\n]+)/)?.[1];
-  assert.equal(condition, "inputs.environment == 'test' || (inputs.environment == 'dev' && inputs.already_deployed == 'false')");
+  assert.equal(condition, "inputs.environment == 'dev' && inputs.already_deployed == 'false'");
   // Evaluate the actual YAML expression against the GitHub Actions string outputs.
   const evaluate = (environment, alreadyDeployed) => {
     const expression = condition
@@ -107,16 +106,15 @@ test('Dev no-op promotions never dispatch acceptance for an undeployed rebuilt d
   assert.equal(evaluate('dev', ''), false, 'missing decision fails closed');
   assert.equal(evaluate('dev', 'unknown'), false, 'unknown decision fails closed');
   assert.equal(evaluate('prod', 'false'), false);
-  assert.equal(evaluate('test', 'false'), true, 'existing Test behavior is unchanged');
-  assert.equal(evaluate('test', 'true'), true, 'Test policy changes are out of scope');
+  assert.equal(evaluate('test', 'false'), false, 'Test is retired (#831)');
+  assert.equal(evaluate('test', 'true'), false, 'Test is retired (#831)');
 });
 
-test('Dev and Test callers dispatch acceptance with the promotion outputs', () => {
+test('the Dev caller dispatches acceptance with the promotion outputs', () => {
   assert.match(promote, /already_deployed: \$\{\{ steps\.idempotency\.outputs\.already_deployed \}\}/);
   assert.match(promote, /backend_digest: \$\{\{ steps\.image-digest\.outputs\.digest \}\}/);
   for (const [workflow, job, promotion, environment] of [
     [build, 'dispatch-dev-acceptance', 'deploy-dev', 'dev'],
-    [promoteTest, 'dispatch-test-acceptance', 'promote', 'test'],
   ]) {
     const start = workflow.indexOf(`\n  ${job}:`);
     assert.ok(start >= 0, job);
