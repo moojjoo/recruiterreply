@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using Moq;
 using RecruiterReply.Entities;
 using RecruiterReply.Models;
@@ -130,5 +131,34 @@ public class UsageServiceTests
         Assert.Equal(200, analyze.Limit);
         var reply = status.Usage.Single(u => u.Feature == UsageFeatures.Reply);
         Assert.Equal(0, reply.Used);
+    }
+    [Fact]
+    public async Task EnsureWithinQuotaAsync_ExemptEmail_AtLimit_Passes()
+    {
+        var user = BuildUser(PlanTiers.Free);
+        user.Email = "Smoke@Example.com";
+        _userRepository.Setup(r => r.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        _usageRepository
+            .Setup(r => r.GetForPeriodAsync(user.Id, UsageFeatures.Compare, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UsageRecordEntity { Count = 99 });
+        var sut = new UsageService(_usageRepository.Object, _userRepository.Object,
+            Options.Create(new UsageQuotaOptions { QuotaExemptEmails = " other@example.com, smoke@example.com " }));
+
+        await sut.EnsureWithinQuotaAsync(user.Id, UsageFeatures.Compare);
+    }
+
+    [Fact]
+    public async Task EnsureWithinQuotaAsync_NonExemptEmail_AtLimit_ThrowsQuotaExceeded()
+    {
+        var user = BuildUser(PlanTiers.Free);
+        user.Email = "someone@example.com";
+        _userRepository.Setup(r => r.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        _usageRepository
+            .Setup(r => r.GetForPeriodAsync(user.Id, UsageFeatures.Compare, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UsageRecordEntity { Count = 1 });
+        var sut = new UsageService(_usageRepository.Object, _userRepository.Object,
+            Options.Create(new UsageQuotaOptions { QuotaExemptEmails = "smoke@example.com" }));
+
+        await Assert.ThrowsAsync<QuotaExceededException>(() => sut.EnsureWithinQuotaAsync(user.Id, UsageFeatures.Compare));
     }
 }
