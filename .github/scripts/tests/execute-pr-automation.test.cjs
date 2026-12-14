@@ -5,6 +5,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const workflow = fs.readFileSync(path.join(__dirname, '../../workflows/execute-pr-automation.yml'), 'utf8');
+const signal = fs.readFileSync(path.join(__dirname, '../../workflows/pr-automation-signal.yml'), 'utf8');
+
+test('pull request changes reach the trusted workflow without pull_request_target', () => {
+  // GitHub rejects pull_request_target runs on this public repository at startup.
+  for (const source of [workflow, signal]) assert.doesNotMatch(source, /^  pull_request_target:/m);
+  const name = signal.match(/^name: (.+)$/m)[1];
+  const watched = JSON.parse(workflow.match(/workflow_run:\s*\n\s*workflows: (\[.*\])/)[1]);
+  assert.ok(watched.includes(name));
+  assert.match(signal, /^  pull_request:$/m);
+  for (const type of ['opened', 'ready_for_review', 'synchronize', 'reopened', 'labeled', 'converted_to_draft']) {
+    assert.match(signal, new RegExp(`types: \\[.*\\b${type}\\b.*\\]`));
+  }
+});
+
+test('the pull request signal is unprivileged and passes on no PR content', () => {
+  assert.match(signal, /^permissions: \{\}$/m);
+  assert.equal(signal.match(/permissions:/g).length, 1);
+  assert.doesNotMatch(signal, /\$\{\{|uses:|secrets/);
+});
 
 test('trusted workflow accepts owner commands and serializes asynchronous reevaluation', () => {
   assert.match(workflow, /issue_comment:\s*\n\s*types: \[created\]/);
