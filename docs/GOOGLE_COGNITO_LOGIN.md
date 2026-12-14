@@ -61,3 +61,6 @@ alone never link accounts, and sessions for the replaced subject are rejected.
 4. Verify the callback creates only the RecruiterReply session cookie and
    returns to `/dashboard`.
 5. Verify email login, logout, invalid state, and same-email account behavior.
+
+The repeatable, attended Dev check of steps 3 to 5 with the dedicated Google
+test account is described in [GOOGLE_LIVE_ACCEPTANCE.md](GOOGLE_LIVE_ACCEPTANCE.md).

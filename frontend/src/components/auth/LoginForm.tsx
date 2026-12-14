@@ -19,12 +19,21 @@ export const LoginForm: React.FC = () => {
   const { login } = useAuth();
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
-  const googleAuthFailed = searchParams.get("error") === "google_auth_failed";
-  const googleAuthError = "Google sign-in could not be completed. Please try again.";
+  const callbackError = searchParams.get("error");
+  // The Cognito BFF returns here with a fixed code and no details. A Google
+  // identity whose email already belongs to another account lands here too:
+  // it is never linked silently, so point to the explicit linking path.
+  const googleAuthError =
+    callbackError === "google_auth_failed"
+      ? "Google sign-in could not be completed. Please try again."
+      : callbackError === "cognito_auth_failed"
+        ? "Sign-in could not be completed. Please try again. If you already use RecruiterReply with this email, continue with email and link Google from your profile."
+        : "";
+  const googleAuthFailed = googleAuthError !== "";
 
   useEffect(() => {
-    if (googleAuthFailed) showToast(googleAuthError, "error", 0);
-  }, [googleAuthFailed, showToast]);
+    if (googleAuthError) showToast(googleAuthError, "error", 0);
+  }, [googleAuthError, showToast]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
