@@ -54,10 +54,17 @@ on:
       authenticated_browser:
         description: Explicit success from the Dev-only authenticated browser check
         value: ${{ jobs.dev-browser-smoke.outputs.result }}
+      already_deployed:
+        description: Whether this exact release was already promoted, so nothing was deployed
+        value: ${{ jobs.promote.outputs.already_deployed }}
+      backend_digest:
+        description: Digest of the backend image selected for this release
+        value: ${{ jobs.promote.outputs.backend_digest }}
 permissions:
-  # The deployment must explicitly dispatch the matching authenticated suite;
-  # deployment_status is not emitted reliably for reusable workflow promotions.
-  actions: write
+  # Every caller must grant all of these or GitHub rejects its run at startup.
+  # Callers dispatch lower-environment acceptance themselves, through
+  # dispatch-lower-acceptance.yml, so Production never needs Actions: write.
+  actions: read
   id-token: write
   contents: read
   deployments: read
@@ -74,6 +81,9 @@ jobs:
     concurrency:
       group: recruiterreply-shared-host-promotions
       cancel-in-progress: false
+    outputs:
+      already_deployed: ${{ steps.idempotency.outputs.already_deployed }}
+      backend_digest: ${{ steps.image-digest.outputs.digest }}
 
     steps:
       - name: Checkout repository for deployment verification scripts
@@ -1055,27 +1065,6 @@ jobs:
             echo 'This is not a new acceptance pass. Existing exact-release evidence remains bound to its original deployed SHA and backend digest.'
             echo 'For deliberate revalidation, run playwright-authenticated.yml with the actual deployed manifest SHA, backend digest, and an explicit test revision.'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # Dev no-op promotions must not validate an image that was built but never
-      # deployed. Keep the existing Test dispatch behavior outside this Dev fix.
-      - name: Dispatch authenticated lower-environment validation
-        if: inputs.environment == 'test' || (inputs.environment == 'dev' && steps.idempotency.outputs.already_deployed == 'false')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ENVIRONMENT: ${{ inputs.environment }}
-          DEPLOYED_SHA: ${{ inputs.sha }}
-          BACKEND_DIGEST: ${{ steps.image-digest.outputs.digest }}
-        run: |
-          set -euo pipefail
-          curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/playwright-authenticated.yml/dispatches" \
-            --data "$(jq -cn --arg environment "$ENVIRONMENT" --arg deployed_sha "$DEPLOYED_SHA" --arg backend_digest "$BACKEND_DIGEST" --arg test_revision "$DEPLOYED_SHA" '{ref:"main",inputs:{environment:$environment,deployed_sha:$deployed_sha,backend_digest:$backend_digest,test_revision:$test_revision}}')"
-          echo "Dispatched authenticated Playwright validation for $ENVIRONMENT."
-
 
   dev-browser-smoke:
     # Run after deployment in the already-authorized reusable call. This job

@@ -7,6 +7,8 @@ const {join} = require('node:path');
 const root = join(__dirname, '../..');
 const build = readFileSync(join(root, 'workflows/build.yml'), 'utf8');
 const promote = readFileSync(join(root, 'workflows/promote.yml'), 'utf8');
+const dispatcher = readFileSync(join(root, 'workflows/dispatch-lower-acceptance.yml'), 'utf8');
+const promoteTest = readFileSync(join(root, 'workflows/promote-test.yml'), 'utf8');
 const authenticated = readFileSync(join(root, 'workflows/playwright-authenticated.yml'), 'utf8');
 const authenticatedSetup = readFileSync(join(root, '../tests/e2e/authenticated/auth.setup.ts'), 'utf8');
 
@@ -24,7 +26,7 @@ test('Dev deployment remains opt-in and mints only short-lived OIDC smoke creden
   assert.match(deployedIdentityStep, /API_BASE_URL: \$\{\{ inputs\.api_base_url \}\}/);
   assert.match(deployedIdentityStep, /S3_FRONTEND_BUCKET: \$\{\{ vars\.S3_FRONTEND_BUCKET \}\}/);
   assert.match(promote, /DEV_SMOKE_OIDC_TOKEN="\$token" node \.github\/scripts\/private-dev-smoke\.cjs --authenticated/);
-  assert.match(promote, /deployed_sha:\$deployed_sha,backend_digest:\$backend_digest,test_revision:\$test_revision/);
+  assert.match(dispatcher, /deployed_sha:\$deployed_sha,backend_digest:\$backend_digest,test_revision:\$test_revision/);
   assert.match(promote, /DEV_CLOUDFRONT_DOMAIN: \$\{\{ vars\.DEV_CLOUDFRONT_DOMAIN \}\}/);
 });
 
@@ -88,16 +90,16 @@ test('Production promotion retains its independent public smoke path', () => {
 });
 
 test('Dev no-op promotions never dispatch acceptance for an undeployed rebuilt digest', () => {
-  const start = promote.indexOf('- name: Dispatch authenticated lower-environment validation');
+  const start = dispatcher.indexOf('- name: Dispatch authenticated lower-environment validation');
   assert.ok(start >= 0);
-  const dispatch = promote.slice(start);
+  const dispatch = dispatcher.slice(start);
   const condition = dispatch.match(/\n        if: ([^\n]+)/)?.[1];
-  assert.equal(condition, "inputs.environment == 'test' || (inputs.environment == 'dev' && steps.idempotency.outputs.already_deployed == 'false')");
+  assert.equal(condition, "inputs.environment == 'test' || (inputs.environment == 'dev' && inputs.already_deployed == 'false')");
   // Evaluate the actual YAML expression against the GitHub Actions string outputs.
   const evaluate = (environment, alreadyDeployed) => {
     const expression = condition
       .replaceAll('inputs.environment', JSON.stringify(environment))
-      .replaceAll('steps.idempotency.outputs.already_deployed', JSON.stringify(alreadyDeployed));
+      .replaceAll('inputs.already_deployed', JSON.stringify(alreadyDeployed));
     return require('node:vm').runInNewContext(expression);
   };
   assert.equal(evaluate('dev', 'false'), true, 'fresh/forced Dev promotion dispatches');
@@ -109,9 +111,35 @@ test('Dev no-op promotions never dispatch acceptance for an undeployed rebuilt d
   assert.equal(evaluate('test', 'true'), true, 'Test policy changes are out of scope');
 });
 
+test('Dev and Test callers dispatch acceptance with the promotion outputs', () => {
+  assert.match(promote, /already_deployed: \$\{\{ steps\.idempotency\.outputs\.already_deployed \}\}/);
+  assert.match(promote, /backend_digest: \$\{\{ steps\.image-digest\.outputs\.digest \}\}/);
+  for (const [workflow, job, promotion, environment] of [
+    [build, 'dispatch-dev-acceptance', 'deploy-dev', 'dev'],
+    [promoteTest, 'dispatch-test-acceptance', 'promote', 'test'],
+  ]) {
+    const start = workflow.indexOf(`\n  ${job}:`);
+    assert.ok(start >= 0, job);
+    const caller = workflow.slice(start).split(/\n\n/)[0];
+    assert.match(caller, /uses: \.\/\.github\/workflows\/dispatch-lower-acceptance\.yml/);
+    // A job-level `if` would skip the later jobs that need this one on a no-op.
+    assert.doesNotMatch(caller, /\n    if:/);
+    assert.ok(caller.includes(`environment: ${environment}`));
+    assert.ok(caller.includes(`already_deployed: \${{ needs.${promotion}.outputs.already_deployed }}`));
+    assert.ok(caller.includes(`backend_digest: \${{ needs.${promotion}.outputs.backend_digest }}`));
+  }
+});
+
+test('a failed acceptance dispatch still blocks Dev readiness and issue closeout', () => {
+  for (const job of ['dev-ready-notification', 'reconcile-dev-issues']) {
+    assert.match(build, new RegExp(`\\n  ${job}:\\n    needs: \\[deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http\\]`));
+  }
+  assert.match(build, /"\$DISPATCH" != 'success'/);
+});
+
 test('Dev no-op reports not-run without manufacturing acceptance and keeps deliberate revalidation', () => {
   const start = promote.indexOf('- name: Report Dev no-op acceptance status');
-  const end = promote.indexOf('- name: Dispatch authenticated lower-environment validation', start);
+  const end = promote.indexOf('\n  dev-browser-smoke:', start);
   assert.ok(start >= 0 && end > start);
   const step = promote.slice(start, end);
   assert.match(step, /if: inputs\.environment == 'dev' && steps\.idempotency\.outputs\.already_deployed == 'true'/);
