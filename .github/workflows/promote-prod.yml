@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Full SHA of the successful Test deployment approved for Production
+        description: Full SHA of the accepted Dev release approved for Production
         required: true
         type: string
       database_authorization:
@@ -19,45 +19,35 @@ permissions:
   deployments: read
 
 jobs:
+  # Dev -> Production (#800). Test is no longer a release gate. The approved SHA
+  # must be the latest successful Dev deployment, built by the latest main
+  # build, with passing exact-release Dev acceptance for the same backend
+  # digest. Anything missing, stale, rerun or racing fails closed.
   resolve-source:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.release.outputs.sha }}
+      backend_digest: ${{ steps.release.outputs.backend_digest }}
     steps:
-      - name: Select latest successful test deployment
-        id: release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+      - name: Require the trusted main workflow
+        if: github.ref != 'refs/heads/main' || github.repository != 'moojjoo/recruiterreply'
+        run: |
+          echo "::error::Promote to Prod must run from main in moojjoo/recruiterreply."
+          exit 1
+
+      - name: Checkout the candidate verifier from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          script: |
-            const {owner, repo} = context.repo;
-            const environment = 'test';
-            const expectedSha = process.env.EXPECTED_SHA;
-            if (!/^[a-f0-9]{40}$/.test(expectedSha)) {
-              core.setFailed('expected_sha must be a full lowercase commit SHA.');
-              return;
-            }
-            const deployments = await github.paginate(github.rest.repos.listDeployments, {
-              owner, repo, environment, per_page: 100
-            });
-            for (const deployment of deployments) {
-              if (!/^[a-f0-9]{40}$/.test(deployment.sha)) continue;
-              const {data: statuses} = await github.rest.repos.listDeploymentStatuses({
-                owner, repo, deployment_id: deployment.id, per_page: 100
-              });
-              // Only the latest status is authoritative; never select an older success
-              // if the same deployment was subsequently marked failed/inactive.
-              if (statuses[0]?.state !== 'success') continue;
-              if (deployment.sha !== expectedSha) {
-                core.setFailed(`Release race: latest successful ${environment} deployment is ${deployment.sha}, but ${expectedSha} was approved. Re-verify before promoting.`);
-                return;
-              }
-              core.info(`Selected ${environment} deployment ${deployment.id} SHA ${deployment.sha}`);
-              core.setOutput('sha', deployment.sha);
-              return;
-            }
-            core.setFailed(`No successful ${environment} deployment with a full SHA was found. Refusing promotion.`);
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify exact Dev release and acceptance evidence
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.expected_sha }}
+        run: node .github/scripts/collect-dev-production-candidate.cjs
 
   promote:
     needs: resolve-source
@@ -65,6 +55,7 @@ jobs:
     with:
       environment: prod
       sha: ${{ needs.resolve-source.outputs.sha }}
+      expected_backend_digest: ${{ needs.resolve-source.outputs.backend_digest }}
       migration_authorization: ${{ inputs.database_authorization }}
       api_base_url: https://api.recruiterreply.com/api
       frontend_url: https://recruiterreply.com
