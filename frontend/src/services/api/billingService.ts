@@ -43,6 +43,7 @@ export interface PlanEconomics {
   contractedMrrMinor: number | null;
   cashCollectedMinorByCurrency: Record<string, number>;
   aiCostMinor: number | null;
+  usdCashLessAiCostMinor: number | null;
 }
 
 export interface SubscriptionEconomicsReport {

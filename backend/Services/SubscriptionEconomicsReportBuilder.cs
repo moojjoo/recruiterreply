@@ -73,8 +73,12 @@ public static class SubscriptionEconomicsReportBuilder
             recovered = failedInvoices.Count(paidInvoices.Contains);
         }
 
+        if (!IsComplete(period, SubscriptionEconomicsFactType.AiCost)
+            && !periodFacts.Any(f => f.Type == SubscriptionEconomicsFactType.AiCost))
+            warnings.Add("AI_COST_DATA_UNAVAILABLE");
+
         var plans = active.Select(f => f.Plan)
-            .Concat(periodFacts.Where(f => f.Type == SubscriptionEconomicsFactType.InvoicePaid).Select(f => f.Plan))
+            .Concat(periodFacts.Where(f => f.Type is SubscriptionEconomicsFactType.InvoicePaid or SubscriptionEconomicsFactType.AiCost).Select(f => f.Plan))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(plan =>
             {
@@ -88,7 +92,10 @@ public static class SubscriptionEconomicsReportBuilder
                 long? planAiCost = IsComplete(period, SubscriptionEconomicsFactType.AiCost) || planCosts.Count > 0
                     ? (planCosts.Any(f => !f.AmountMinor.HasValue) ? null : planCosts.Sum(f => f.AmountMinor!.Value))
                     : null;
-                return new PlanEconomics(plan, planActive.Count, planMrr, cash, planAiCost);
+                long? cashLessAi = null;
+                if (planAiCost is not null && IsComplete(period, SubscriptionEconomicsFactType.InvoicePaid))
+                    cashLessAi = cash.GetValueOrDefault("USD") - planAiCost.Value;
+                return new PlanEconomics(plan, planActive.Count, planMrr, cash, planAiCost, cashLessAi);
             }).ToList();
 
         return new(period.StartUtc, period.EndUtc, period.Environment, mrr,

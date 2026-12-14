@@ -15,10 +15,14 @@ public sealed record SubscriptionEconomicsPeriod(
     DateTimeOffset StartUtc, DateTimeOffset EndUtc, string Environment,
     IReadOnlySet<SubscriptionEconomicsFactType>? CompleteSources = null);
 
-/// <summary>Per-plan view. AI cost stays null until per-plan model cost capture exists.</summary>
+/// <summary>
+/// Per-plan view. AI cost is USD and null when unknown. UsdCashLessAiCostMinor is USD cash collected less
+/// AI cost: a gross figure before refunds, Stripe fees and other costs, not contribution margin.
+/// </summary>
 public sealed record PlanEconomics(
     string Plan, int PaidActive, long? ContractedMrrMinor,
-    IReadOnlyDictionary<string, long> CashCollectedMinorByCurrency, long? AiCostMinor);
+    IReadOnlyDictionary<string, long> CashCollectedMinorByCurrency, long? AiCostMinor,
+    long? UsdCashLessAiCostMinor = null);
 
 public sealed record CurrencyEconomics(
     string Currency, long? CashCollectedMinor, long? RefundsMinor,

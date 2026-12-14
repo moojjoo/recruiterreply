@@ -58,17 +58,26 @@ The deterministic calculator filters one environment; deduplicates webhook and i
 
 The cash subtotal (cash less refunds less AI cost) is not contribution margin. Contribution margin stays unknown until recognized revenue, Stripe fees, and defined variable costs exist.
 
+## AI cost capture
+
+Every OpenAI call records its billed tokens in `ai_usage_costs` (migration `20261214210000_AddAiUsageCosts`, additive): UTC time, user ID, the user's plan at call time, feature, model, input and output tokens, cost in micro-USD and the price-table version. No prompt, response or user content is stored. Recording never blocks or fails the feature.
+
+- Attribution: a request middleware attributes calls to the signed-in user; the Gmail pipeline attributes calls to the mailbox owner. Calls without a user are recorded as plan `unknown`.
+- Prices: `AiModelPrices` holds a versioned table (`openai-2026-12-14`: gpt-4.1-mini $0.40 input / $1.60 output per 1M tokens, standard uncached). Override per model with `AiCost:Prices:{model}:InputUsdPerMillion` / `:OutputUsdPerMillion` and set `AiCost:PriceVersion`. A model with no price stores a null cost, and its month shows `AI_COST_DATA_INCOMPLETE`. Cached-input discounts are not applied, so cost can be slightly overstated.
+- Reporting: costs are summed per UTC month and plan, then rounded to cents. The month in which capture began is left out, so it shows as unknown instead of understated. Free-plan AI cost is shown as its own plan.
+- Per plan, the report shows AI cost and `usdCashLessAiCostMinor` (USD cash collected less AI cost). That is a gross figure before refunds and Stripe fees, not contribution margin.
+
 ## Current gaps
 
-- AI cost: `usage_records` stores feature counts only, not model, tokens or cost, so AI cost and margin by plan are reported as unknown (`AI_COST_DATA_UNAVAILABLE`). Capturing per-call token usage with a versioned price table is the next slice.
+- Contribution margin stays unknown until Stripe fees and other variable costs are captured.
 - Refunds are not yet attributed to a plan (shown under "unknown plan").
 - Activation, NRR, ARPPU, CAC and recognized revenue are defined above but not computed yet.
 
 ## Remaining delivery slices
 
-1. Model/token cost capture and a versioned cost table, then AI cost and margin by plan.
+1. Stripe fee capture (balance transactions) for contribution margin.
 2. Refund-to-plan attribution through the refunded invoice.
 3. Activation, NRR, ARPPU and CAC once their sources exist.
-4. Owner validation of figures against the Stripe Dashboard.
+4. Owner validation of figures against the Stripe Dashboard and OpenAI usage.
 
 GA4 stays production-host-only, consent-aware, and non-authoritative for revenue. Analytics and reports must not contain payment credentials, raw webhook payloads, customer content, or full payment identifiers.

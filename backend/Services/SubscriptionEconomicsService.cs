@@ -27,12 +27,14 @@ public sealed class SubscriptionEconomicsService : ISubscriptionEconomicsService
 {
     public const int MaxMonths = 24;
     private readonly IStripeBillingLedger _ledger;
+    private readonly IAiCostSource _aiCosts;
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _timeProvider;
 
-    public SubscriptionEconomicsService(IStripeBillingLedger ledger, IConfiguration configuration, TimeProvider? timeProvider = null)
+    public SubscriptionEconomicsService(IStripeBillingLedger ledger, IAiCostSource aiCosts, IConfiguration configuration, TimeProvider? timeProvider = null)
     {
         _ledger = ledger;
+        _aiCosts = aiCosts;
         _configuration = configuration;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
@@ -51,8 +53,10 @@ public sealed class SubscriptionEconomicsService : ISubscriptionEconomicsService
         var now = _timeProvider.GetUtcNow().ToUniversalTime();
         var ledger = await _ledger.ListAsync(livemode, now, cancellationToken);
         var mode = livemode ? "live" : "test";
-        var facts = ToEconomicsFacts(ledger, mode);
+        var facts = ToEconomicsFacts(ledger, mode).ToList();
         var coverageStart = LedgerCoverageStart(ledger);
+        var aiCoverageStart = await _aiCosts.CoverageStartAsync(cancellationToken);
+        facts.AddRange(ToAiCostFacts(await _aiCosts.ListMonthlyAsync(now, cancellationToken), aiCoverageStart, mode));
 
         var monthStart = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
         var trend = new List<SubscriptionEconomicsReport>();
@@ -61,24 +65,27 @@ public sealed class SubscriptionEconomicsService : ISubscriptionEconomicsService
             var start = monthStart.AddMonths(-i);
             var end = i == 0 ? now : start.AddMonths(1);
             if (end <= start) end = start.AddTicks(1);
-            trend.Add(Build(facts, start, end, mode, coverageStart));
+            trend.Add(Build(facts, start, end, mode, coverageStart, aiCoverageStart));
         }
 
         return new SubscriptionEconomicsDashboard(mode, now, coverageStart, trend[^1], trend[^2], trend);
     }
 
     private static SubscriptionEconomicsReport Build(
-        IReadOnlyList<SubscriptionEconomicsFact> facts, DateTimeOffset start, DateTimeOffset end, string mode, DateTimeOffset? coverageStart)
+        IReadOnlyList<SubscriptionEconomicsFact> facts, DateTimeOffset start, DateTimeOffset end, string mode,
+        DateTimeOffset? coverageStart, DateTimeOffset? aiCoverageStart)
     {
         var covered = coverageStart is not null && coverageStart <= start;
-        var complete = covered
-            ? new HashSet<SubscriptionEconomicsFactType>
-            {
+        var complete = new HashSet<SubscriptionEconomicsFactType>();
+        if (covered)
+        {
+            complete.UnionWith([
                 SubscriptionEconomicsFactType.ContractStarted, SubscriptionEconomicsFactType.InvoicePaid,
                 SubscriptionEconomicsFactType.Refund, SubscriptionEconomicsFactType.PaymentFailed,
                 SubscriptionEconomicsFactType.TrialStarted,
-            }
-            : null;
+            ]);
+        }
+        if (aiCoverageStart is not null && aiCoverageStart <= start) complete.Add(SubscriptionEconomicsFactType.AiCost);
         var report = SubscriptionEconomicsReportBuilder.Build(facts, new SubscriptionEconomicsPeriod(start, end, mode, complete));
         return covered ? report : report with
         {
@@ -98,6 +105,19 @@ public sealed class SubscriptionEconomicsService : ISubscriptionEconomicsService
             && f.FactType == StripeBillingFactTypes.SubscriptionState).ToList();
         return backfills.Count > 0 ? DateTimeOffset.MinValue : ledger.Min(f => f.OccurredAt);
     }
+
+    /// <summary>
+    /// AI cost facts for whole UTC months recorded from their start. A month in which cost capture began
+    /// is left out, so a partial month shows as unknown rather than understated. Costs are in USD cents.
+    /// </summary>
+    public static IEnumerable<SubscriptionEconomicsFact> ToAiCostFacts(
+        IReadOnlyList<AiMonthlyPlanCost> monthly, DateTimeOffset? coverageStart, string mode) =>
+        monthly
+            .Where(m => coverageStart is not null && coverageStart <= m.MonthStartUtc)
+            .Select(m => new SubscriptionEconomicsFact(
+                $"ai:{m.MonthStartUtc:yyyy-MM}:{m.Plan}", $"ai:{m.MonthStartUtc:yyyy-MM}:{m.Plan}", "",
+                SubscriptionEconomicsFactType.AiCost, m.MonthStartUtc, mode, m.Plan, "usd",
+                m.CostMicroUsd is null ? null : (long)Math.Round(m.CostMicroUsd.Value / 10_000m, MidpointRounding.AwayFromZero)));
 
     public static IReadOnlyList<SubscriptionEconomicsFact> ToEconomicsFacts(IReadOnlyList<StripeBillingFact> ledger, string mode)
     {

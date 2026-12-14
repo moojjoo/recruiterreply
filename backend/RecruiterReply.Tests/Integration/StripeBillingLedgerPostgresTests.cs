@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using RecruiterReply.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using RecruiterReply.Data;
 using RecruiterReply.Models;
@@ -67,6 +69,58 @@ public sealed class StripeBillingLedgerPostgresTests
         {
             await db.Database.ExecuteSqlAsync($"DELETE FROM stripe_billing_events WHERE object_id LIKE {"%" + s}");
             await db.Database.ExecuteSqlAsync($"DELETE FROM stripe_paid_invoices WHERE stripe_invoice_id = {"in_" + s}");
+        }
+    }
+
+    [Fact]
+    public async Task AiUsageIsRecordedWithPlanAndAggregatedByMonth()
+    {
+        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+
+        var services = new ServiceCollection();
+        services.AddDbContext<RecruiterReplyDbContext>(o => o.UseNpgsql(connection));
+        await using var provider = services.BuildServiceProvider();
+        await using var db = provider.GetRequiredService<RecruiterReplyDbContext>();
+        await db.Database.MigrateAsync();
+        var user = new UserEntity
+        {
+            Id = Guid.NewGuid(), Email = $"{Guid.NewGuid():N}@example.invalid",
+            SubscriptionTier = PlanTiers.RecruiterPro, IsActive = true,
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        var model = $"test-model-{Guid.NewGuid():N}";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"AiCost:Prices:{model}:InputUsdPerMillion"] = "1",
+            [$"AiCost:Prices:{model}:OutputUsdPerMillion"] = "4",
+        }).Build();
+        var recorder = new AiUsageRecorder(provider.GetRequiredService<IServiceScopeFactory>(), new AiModelPrices(config),
+            NullLogger<AiUsageRecorder>.Instance);
+
+        try
+        {
+            using (AiUsageAttribution.Begin(user.Id))
+            {
+                await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => recorder.RecordAsync(model, "GenerateReply", 1000, 250)));
+            }
+            await recorder.RecordAsync(model, "ExtractRecruiterFacts", 10, 10);
+
+            var monthly = (await new AiCostSource(db).ListMonthlyAsync(DateTimeOffset.UtcNow.AddMinutes(1)))
+                .Where(m => m.Plan is PlanTiers.RecruiterPro or "unknown").ToList();
+            var pro = Assert.Single(monthly, m => m.Plan == PlanTiers.RecruiterPro && m.Calls >= 3);
+            Assert.True(pro.CostMicroUsd >= 3 * (1000 * 1 + 250 * 4));
+            Assert.NotNull(await new AiCostSource(db).CoverageStartAsync());
+            var stored = await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM ai_usage_costs WHERE model = {model} AND user_id = {user.Id} AND cost_micro_usd = 2000")
+                .SingleAsync();
+            Assert.Equal(3, stored);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlAsync($"DELETE FROM ai_usage_costs WHERE model = {model}");
+            await db.Users.Where(u => u.Id == user.Id).ExecuteDeleteAsync();
         }
     }
 

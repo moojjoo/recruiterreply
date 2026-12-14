@@ -16,6 +16,7 @@ import { formatCount, formatMoney } from "../utils/revenueFormat";
 const PLAN_LABELS: Record<string, string> = {
   professional: "Professional",
   recruiter_pro: "Recruiter Pro",
+  free: "Free",
   unknown: "Unknown plan",
 };
 
@@ -174,6 +175,7 @@ export const OwnerRevenue: React.FC = () => {
                       <th scope="col" className="text-right">MRR</th>
                       <th scope="col" className="text-right">Cash collected</th>
                       <th scope="col" className="text-right">AI cost</th>
+                      <th scope="col" className="text-right">Cash less AI cost</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -184,6 +186,7 @@ export const OwnerRevenue: React.FC = () => {
                         <td className="text-right">{formatMoney(plan.contractedMrrMinor)}</td>
                         <td className="text-right">{formatMoney(plan.cashCollectedMinorByCurrency.USD ?? null)}</td>
                         <td className="text-right">{formatMoney(plan.aiCostMinor)}</td>
+                        <td className="text-right">{formatMoney(plan.usdCashLessAiCostMinor)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -18,8 +18,12 @@ public class SubscriptionEconomicsServiceTests
     private static StripeBillingFact Money(string id, string type, string obj, DateTimeOffset at, long amount, string? sub = "sub_1") =>
         new(id, "test", false, at, type, obj, sub, Currency: "usd", AmountMinor: amount);
 
-    private static SubscriptionEconomicsService Sut(IReadOnlyList<StripeBillingFact> ledger, string? owners = null)
+    private static SubscriptionEconomicsService Sut(IReadOnlyList<StripeBillingFact> ledger, string? owners = null,
+        IReadOnlyList<AiMonthlyPlanCost>? aiCosts = null, DateTimeOffset? aiCoverageStart = null)
     {
+        var ai = new Mock<IAiCostSource>();
+        ai.Setup(a => a.CoverageStartAsync(It.IsAny<CancellationToken>())).ReturnsAsync(aiCoverageStart);
+        ai.Setup(a => a.ListMonthlyAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ReturnsAsync(aiCosts ?? []);
         var mock = new Mock<IStripeBillingLedger>();
         mock.Setup(l => l.ListAsync(false, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((bool _, DateTimeOffset before, CancellationToken _) => ledger.Where(f => f.OccurredAt < before).ToList());
@@ -27,7 +31,7 @@ public class SubscriptionEconomicsServiceTests
         {
             ["Billing:ReportOwnerUserIds"] = owners ?? Owner.ToString(),
         }).Build();
-        return new SubscriptionEconomicsService(mock.Object, config, new FixedTimeProvider(Now));
+        return new SubscriptionEconomicsService(mock.Object, ai.Object, config, new FixedTimeProvider(Now));
     }
 
     [Fact]
@@ -124,6 +128,45 @@ public class SubscriptionEconomicsServiceTests
         var dashboard = await Sut(ledger).GetDashboardAsync(false, 2);
         Assert.Equal(0, dashboard.Current.PaidActive);
         Assert.Equal(0, dashboard.Current.ContractedMrrMinor);
+    }
+
+    [Fact]
+    public async Task AiCostIsSegmentedByPlanOnlyForFullyCoveredMonths()
+    {
+        var nov = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        var dec = nov.AddMonths(1);
+        var ledger = new List<StripeBillingFact>
+        {
+            State("backfill:sub_1:1", "sub_1", "active", nov.AddDays(-40), 2400),
+            Money("evt_paid_nov", StripeBillingFactTypes.InvoicePaid, "in_nov", nov.AddDays(9), 2400),
+        };
+        var costs = new List<AiMonthlyPlanCost>
+        {
+            new(nov.AddMonths(-1), PlanTiers.Professional, 999_000, 10), // month capture began in: excluded
+            new(nov, PlanTiers.Professional, 412_345, 900),              // $0.412345 -> 41 cents
+            new(nov, PlanTiers.Free, 105_000, 300),
+            new(dec, PlanTiers.Professional, null, 2),                    // an unpriced model call
+        };
+
+        var dashboard = await Sut(ledger, aiCosts: costs, aiCoverageStart: nov.AddMonths(-1).AddDays(12)).GetDashboardAsync(false, 3);
+
+        var oct = dashboard.Trend[0];
+        Assert.Null(Assert.Single(oct.Plans!).AiCostMinor);
+        Assert.Contains("AI_COST_DATA_UNAVAILABLE", oct.Warnings);
+
+        var prior = dashboard.Prior;
+        var pro = Assert.Single(prior.Plans!, p => p.Plan == PlanTiers.Professional);
+        Assert.Equal(41, pro.AiCostMinor);
+        Assert.Equal(2400 - 41, pro.UsdCashLessAiCostMinor);
+        var free = Assert.Single(prior.Plans!, p => p.Plan == PlanTiers.Free);
+        Assert.Equal(11, free.AiCostMinor);
+        Assert.Equal(-11, free.UsdCashLessAiCostMinor);
+        Assert.Equal(52, Assert.Single(prior.Currencies).AiCostMinor);
+        Assert.DoesNotContain("AI_COST_DATA_UNAVAILABLE:USD", prior.Warnings);
+
+        var current = dashboard.Current;
+        Assert.Null(Assert.Single(current.Plans!, p => p.Plan == PlanTiers.Professional).AiCostMinor);
+        Assert.Contains("AI_COST_DATA_INCOMPLETE:USD", current.Warnings);
     }
 }
 
