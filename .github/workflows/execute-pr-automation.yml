@@ -1,13 +1,13 @@
 name: Execute PR Automation
 
 # Runs from the trusted default branch. Never checks out or executes PR code.
+# PR changes arrive through PR Automation Signal, because GitHub blocks
+# pull_request_target on public repositories by default.
 on:
-  pull_request_target:
-    types: [opened, ready_for_review, synchronize, reopened, labeled, converted_to_draft]
   pull_request_review:
     types: [submitted, dismissed]
   workflow_run:
-    workflows: ["Build and Deploy to Dev", "CodeQL", "Playwright Tests"]
+    workflows: ["Build and Deploy to Dev", "CodeQL", "Playwright Tests", "PR Automation Signal"]
     types: [completed]
   issue_comment:
     types: [created]

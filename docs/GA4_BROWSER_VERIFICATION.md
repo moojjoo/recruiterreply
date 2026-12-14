@@ -3,7 +3,7 @@
 ## Automated CI
 Playwright runs against a locally served production frontend build with mocked API calls; it does **not** send traffic to live production. `tests/e2e/cookie-consent.spec.ts` checks pre-consent denial, rejection, acceptance/customization, persistence, withdrawal, cookie cleanup, GPC notice, keyboard/mobile behavior, authenticated route and no analytics traffic on localhost.
 
-The canonical production hostname gate is checked in the frontend source. This is **not a substitute** for a full browser run on production; tests on localhost cannot prove that the real GA4 endpoint receives hits on the actual production origin. A simulated hostname test is a static guard, not a network-level guarantee. A follow-up integration test should use a dedicated local HTTPS reverse proxy or Playwright origin override to exercise all hostnames.
+The canonical production hostname gate is checked in the frontend source. This is **not a substitute** for a full browser run on production; tests on localhost cannot prove that the real GA4 endpoint receives hits on the actual production origin. `tests/e2e/product-analytics-production-origin.spec.ts` overrides the origin in Playwright: it serves the local build as `https://recruiterreply.com`, answers every request itself, and checks which events the consent and hostname gates allow. No request leaves the test machine, so it still cannot prove real GA4 receipt.
 
 ## Manual verification before Production approval
 1. In Chrome Incognito, open `https://recruiterreply.com`. DevTools > Network > Preserve log; filter `gtag/js|google-analytics.com|collect`. Do not accept cookies. Verify zero GA4 network requests and denied Consent Mode v2 defaults.

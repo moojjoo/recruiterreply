@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { comparisonService, getUserFacingApiError, isQuotaExceededError } from "../services/api";
 import { CompareOffersResponse, JobOffer } from "../types/index";
 import { useResultReveal } from "../hooks/useResultReveal";
-import { trackProductEvent } from "../utils/productAnalytics";
+import { trackFeatureError } from "../utils/productAnalytics";
 
 interface ComparisonToolProps {
   onResult: (result: CompareOffersResponse) => void;
@@ -71,12 +71,11 @@ export const ComparisonTool: React.FC<ComparisonToolProps> = ({ onResult }) => {
       });
       onResult(result);
     } catch (err) {
+      trackFeatureError("compare", err);
       if (isQuotaExceededError(err)) {
-        trackProductEvent("feature_error", { feature: "compare", error_code: "quota_exceeded" });
         setQuotaExceeded(true);
         showError("You've reached your plan's monthly limit for offer comparisons.");
       } else {
-        trackProductEvent("feature_error", { feature: "compare", error_code: "request_failed" });
         showError(getUserFacingApiError(err, "Failed to compare offers. Please try again."));
       }
     } finally {

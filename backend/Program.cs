@@ -2,6 +2,7 @@ using RecruiterReply.Services;
 using Microsoft.EntityFrameworkCore;
 using RecruiterReply.Data;
 using RecruiterReply.Entities;
+using RecruiterReply.Extensions;
 using RecruiterReply.Middleware;
 using RecruiterReply.Models;
 using RecruiterReply.Observability;
@@ -284,6 +285,14 @@ builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IMessageRepository, MessageRepository>();
 builder.Services.AddScoped<IOpportunityRepository, OpportunityRepository>();
 builder.Services.AddScoped<IUsageRepository, UsageRepository>();
+// Quota exemptions are for the Dev smoke account only, so they are ignored outside Development (#855).
+builder.Services.Configure<UsageQuotaOptions>(options =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        builder.Configuration.GetSection(UsageQuotaOptions.SectionName).Bind(options);
+    }
+});
 builder.Services.AddScoped<IUsageService, UsageService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 
@@ -311,6 +320,9 @@ builder.Services.AddScoped<IRecruiterActionService, RecruiterActionService>();
 builder.Services.AddScoped<IRecruiterPipelineService, RecruiterPipelineService>();
 builder.Services.AddScoped<IGmailSyncService, GmailSyncService>();
 builder.Services.AddHostedService<GmailPollingBackgroundService>();
+
+// Off unless CareerAgent:Enabled is set for this environment.
+builder.Services.AddCareerAgent(builder.Configuration);
 
 var app = builder.Build();
 

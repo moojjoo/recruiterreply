@@ -18,10 +18,73 @@ namespace RecruiterReply.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("RecruiterReply.Entities.CareerAgentProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ConsentVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("consent_version");
+
+                    b.Property<DateTime>("ConsentedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("consented_at");
+
+                    b.Property<DateTime?>("ContactConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("contact_confirmed_at");
+
+                    b.Property<string>("ContactEmail")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("contact_email");
+
+                    b.Property<string>("ContactPhone")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("contact_phone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Employment")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("employment");
+
+                    b.Property<bool>("GapReviewed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("gap_reviewed");
+
+                    b.Property<string>("Qualifications")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("qualifications");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("career_agent_profiles", (string)null);
+                });
 
             modelBuilder.Entity("RecruiterReply.Entities.CareerProfileEntity", b =>
                 {
@@ -1027,19 +1090,19 @@ namespace RecruiterReply.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("stripe_subscription_id");
 
-                    b.Property<DateTime?>("SubscriptionCurrentPeriodEnd")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("subscription_current_period_end");
-
-                    b.Property<Guid?>("SubscriptionCancellationEventId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("subscription_cancellation_event_id");
-
                     b.Property<bool>("SubscriptionCancelAtPeriodEnd")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("subscription_cancel_at_period_end");
+
+                    b.Property<Guid?>("SubscriptionCancellationEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscription_cancellation_event_id");
+
+                    b.Property<DateTime?>("SubscriptionCurrentPeriodEnd")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("subscription_current_period_end");
 
                     b.Property<string>("SubscriptionStatus")
                         .HasMaxLength(50)
@@ -1118,6 +1181,15 @@ namespace RecruiterReply.Migrations
                         .IsUnique();
 
                     b.ToTable("user_identities", (string)null);
+                });
+
+            modelBuilder.Entity("RecruiterReply.Entities.CareerAgentProfileEntity", b =>
+                {
+                    b.HasOne("RecruiterReply.Entities.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecruiterReply.Entities.CareerProfileEntity", b =>

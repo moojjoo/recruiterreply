@@ -19,4 +19,12 @@ public class UserRepository : EfRepository<UserEntity>, IUserRepository
     {
         return DbSet.FirstOrDefaultAsync(u => u.StripeCustomerId == stripeCustomerId, cancellationToken);
     }
+
+    public async Task<bool> TryClaimCancellationEventAsync(Guid userId, Guid eventId, CancellationToken cancellationToken = default)
+    {
+        // One conditional UPDATE, so concurrent tabs or devices cannot both claim the event.
+        return await DbSet
+            .Where(u => u.Id == userId && u.SubscriptionCancellationEventId == eventId)
+            .ExecuteUpdateAsync(update => update.SetProperty(u => u.SubscriptionCancellationEventId, (Guid?)null), cancellationToken) == 1;
+    }
 }

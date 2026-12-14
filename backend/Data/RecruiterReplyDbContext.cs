@@ -25,6 +25,7 @@ public class RecruiterReplyDbContext : DbContext
     public DbSet<GmailConnectionEntity> GmailConnections => Set<GmailConnectionEntity>();
     public DbSet<UsageRecordEntity> UsageRecords => Set<UsageRecordEntity>();
     public DbSet<CareerProfileEntity> CareerProfiles => Set<CareerProfileEntity>();
+    public DbSet<CareerAgentProfileEntity> CareerAgentProfiles => Set<CareerAgentProfileEntity>();
     public DbSet<RecruiterThreadEntity> RecruiterThreads => Set<RecruiterThreadEntity>();
     public DbSet<RecruiterEmailEntity> RecruiterEmails => Set<RecruiterEmailEntity>();
 
@@ -320,6 +321,26 @@ public class RecruiterReplyDbContext : DbContext
             entity.Property(e => e.AutoSendDecline).HasColumnName("auto_send_decline");
             entity.Property(e => e.DailySendCap).HasColumnName("daily_send_cap");
             entity.Property(e => e.Paused).HasColumnName("paused");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+            entity.HasOne<UserEntity>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.UserId).IsUnique();
+        });
+
+        modelBuilder.Entity<CareerAgentProfileEntity>(entity =>
+        {
+            entity.ToTable("career_agent_profiles");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.UserId).HasColumnName("user_id");
+            entity.Property(e => e.ConsentVersion).HasColumnName("consent_version");
+            entity.Property(e => e.ConsentedAt).HasColumnName("consented_at");
+            entity.Property(e => e.ContactEmail).HasColumnName("contact_email").HasMaxLength(255);
+            entity.Property(e => e.ContactPhone).HasColumnName("contact_phone").HasMaxLength(40);
+            entity.Property(e => e.ContactConfirmedAt).HasColumnName("contact_confirmed_at");
+            entity.Property(e => e.Employment).HasColumnName("employment").HasColumnType("jsonb").IsRequired();
+            entity.Property(e => e.Qualifications).HasColumnName("qualifications").HasColumnType("jsonb").IsRequired();
+            entity.Property(e => e.GapReviewed).HasColumnName("gap_reviewed");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
             entity.HasOne<UserEntity>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);

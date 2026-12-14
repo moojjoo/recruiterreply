@@ -39,6 +39,8 @@ services:
       # Set OPENAI_PROVIDER_DEV=deterministic only in the protected Dev smoke
       # environment. Normal Dev users retain the live provider by default.
       OpenAI__Provider: ${OPENAI_PROVIDER_DEV:-openai}
+      # The Dev smoke account skips monthly plan limits (#855). Honoured only in Development.
+      Usage__QuotaExemptEmails: ${DEV_SMOKE_EMAIL_DEV:-}
       Jwt__Key: ${JWT_KEY_DEV}
       Google__ClientId: ${GOOGLE_CLIENT_ID}
       Google__ClientSecret: ${GOOGLE_CLIENT_SECRET}

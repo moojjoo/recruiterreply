@@ -15,8 +15,7 @@ test('analytics adapter enforces production hostname and affirmative consent', a
 test('analytics event contract is bounded and SPA page views omit query strings', async () => {
   expect(adapter).toContain('begin_checkout: { plan_tier: "professional" | "recruiter_pro"; billing_interval: "month" | "year" }');
   expect(adapter).toContain('feature_error: { feature: "analyze" | "generate" | "compare"; error_code: "quota_exceeded" | "request_failed" }');
-  expect(adapter).toContain('subscription_cancelled: { plan_tier: "professional" | "recruiter_pro" }');
-  expect(adapter).toContain('rr-analytics-subscription-cancelled-');
+  expect(adapter).toContain('subscription_cancelled: undefined');
   expect(adapter).toContain('pathname.split(/[?#]/, 1)[0]');
   expect(adapter).toContain('previousPagePath === safePath');
 });
@@ -24,7 +23,7 @@ test('analytics event contract is bounded and SPA page views omit query strings'
 test('GA4 requests remain blocked on Dev despite explicit consent', async ({ mockedPage: page }) => {
   const traffic: string[] = [];
   page.on('request', req => {
-    if (/googletagmanager\\.com|google-analytics\\.com/.test(req.url())) traffic.push(req.url());
+    if (/googletagmanager\.com|google-analytics\.com/.test(req.url())) traffic.push(req.url());
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Accept All' }).click();

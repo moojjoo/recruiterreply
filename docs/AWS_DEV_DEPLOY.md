@@ -186,6 +186,7 @@ Edit .env values:
 6. BACKEND_IMAGE_DEV (bootstrap local tag, workflow updates this automatically)
 7. BACKEND_IMAGE_TEST (bootstrap local tag, workflow updates this automatically)
 8. BACKEND_IMAGE_PROD (bootstrap local tag, workflow updates this automatically)
+9. DEV_SMOKE_EMAIL_DEV (optional: the Dev smoke account's email. That account skips monthly plan limits on Dev only, so repeated deploy smoke tests do not use up its quota. See #855.)
 
 ## 5) Start Containers on EC2
 

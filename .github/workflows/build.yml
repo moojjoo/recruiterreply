@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: write
+  actions: read
   attestations: write
   id-token: write
   contents: read
@@ -101,7 +101,11 @@ jobs:
         run: node --test .github/scripts/tests/terraform-readonly-audit.test.cjs
 
       - name: Test promotion command contract
-        run: node --test .github/scripts/tests/promotion-contract.test.cjs
+        run: >-
+          node --test
+          .github/scripts/tests/promotion-contract.test.cjs
+          .github/scripts/tests/reusable-workflow-permissions.test.cjs
+          .github/scripts/tests/rollback-contract.test.cjs
 
       - name: Test migration approval gate
         run: node --test .github/scripts/tests/migration-gate.test.cjs
@@ -346,6 +350,19 @@ jobs:
         User-agent: *
         Disallow: /
 
+  # deployment_status is not emitted reliably for reusable workflow promotions,
+  # so the matching authenticated suite is dispatched explicitly.
+  dispatch-dev-acceptance:
+    needs: deploy-dev
+    permissions:
+      actions: write
+    uses: ./.github/workflows/dispatch-lower-acceptance.yml
+    with:
+      environment: dev
+      sha: ${{ github.sha }}
+      already_deployed: ${{ needs.deploy-dev.outputs.already_deployed }}
+      backend_digest: ${{ needs.deploy-dev.outputs.backend_digest }}
+
   verify-dev-seo-http:
     needs: deploy-dev
     if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success'
@@ -360,7 +377,7 @@ jobs:
         run: node .github/scripts/private-dev-smoke.cjs --boundary-only
 
   dev-ready-notification:
-    needs: [deploy-dev, verify-dev-seo-http]
+    needs: [deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http]
     if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.deploy-dev.outputs.authenticated_browser == 'success'
     runs-on: ubuntu-24.04
     steps:
@@ -379,7 +396,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   reconcile-dev-issues:
-    needs: [deploy-dev, verify-dev-seo-http]
+    needs: [deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http]
     if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.deploy-dev.outputs.authenticated_browser == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -406,7 +423,7 @@ jobs:
             await reconcile({github, context, core});
 
   dev-lockdown-status:
-    needs: [verify, build, deploy-dev, verify-dev-seo-http]
+    needs: [verify, build, deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http]
     if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     steps:
@@ -416,6 +433,7 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
           BUILD: ${{ needs.build.result }}
           DEPLOY: ${{ needs.deploy-dev.result }}
+          DISPATCH: ${{ needs.dispatch-dev-acceptance.result }}
           SMOKE: ${{ needs.verify-dev-seo-http.result }}
           AUTHENTICATED_SMOKE: ${{ needs.deploy-dev.outputs.authenticated_browser || 'not-run-or-failed' }}
         run: |
@@ -424,11 +442,12 @@ jobs:
             echo "- Verify: $VERIFY"
             echo "- Build: $BUILD"
             echo "- Deployment: $DEPLOY"
+            echo "- Acceptance dispatch: $DISPATCH"
             echo "- External SEO smoke: $SMOKE"
             echo "- Authenticated Playwright smoke: $AUTHENTICATED_SMOKE"
             if [[ "$READY" != 'true' ]]; then
               echo '**BLOCKED BY SECURITY LOCKDOWN:** Dev deployment and public HTTP checks were intentionally not attempted. No Dev acceptance evidence exists. Do not promote or auto-close issues.'
-            elif [[ "$DEPLOY" != 'success' || "$SMOKE" != 'success' || "$AUTHENTICATED_SMOKE" != 'success' ]]; then
+            elif [[ "$DEPLOY" != 'success' || "$DISPATCH" != 'success' || "$SMOKE" != 'success' || "$AUTHENTICATED_SMOKE" != 'success' ]]; then
               echo '**NOT VERIFIED:** Authenticated deployment checks did not complete successfully. Do not promote or auto-close issues.'
             else
               echo 'Dev deployment and configured smoke checks succeeded.'

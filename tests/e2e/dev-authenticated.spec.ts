@@ -57,31 +57,37 @@ test.describe('deployed Dev authenticated smoke', () => {
     expect(signedInEmail === smokeEmail, 'The app session does not belong to the smoke account').toBe(true);
   });
 
-  test('analyze returns results', async ({ devPage: page }) => {
-    await openDevPage(page, '/analyze');
-    await page.getByLabel('Recruiter message input').fill('Dev smoke recruiter message');
-    await submitToApi(page, /Analyze Message/, '/api/analyze-recruiter-message');
-    await expect(page.getByRole('heading', { name: /Analysis Results/ })).toBeVisible();
-    // The app requests its CSRF cookie just before the first mutation, not at sign-in.
-    expect((await page.context().cookies()).some((cookie) => cookie.name === '__Host-rr_csrf'),
-      'The first mutation did not establish the CSRF cookie').toBe(true);
-  });
+  test.describe('features that count against the plan limit', () => {
+    // Each attempt uses the smoke account's monthly quota, so a retry would only
+    // burn more of it (#855).
+    test.describe.configure({ retries: 0 });
 
-  test('reply returns a draft', async ({ devPage: page }) => {
-    await openDevPage(page, '/reply');
-    await page.getByLabel('Recruiter message', { exact: true }).fill('Dev smoke recruiter message');
-    await submitToApi(page, /Generate Reply/, '/api/generate-reply');
-    await expect(page.getByRole('heading', { name: /Generated Reply/ })).toBeVisible();
-  });
+    test('analyze returns results', async ({ devPage: page }) => {
+      await openDevPage(page, '/analyze');
+      await page.getByLabel('Recruiter message input').fill('Dev smoke recruiter message');
+      await submitToApi(page, /Analyze Message/, '/api/analyze-recruiter-message');
+      await expect(page.getByRole('heading', { name: /Analysis Results/ })).toBeVisible();
+      // The app requests its CSRF cookie just before the first mutation, not at sign-in.
+      expect((await page.context().cookies()).some((cookie) => cookie.name === '__Host-rr_csrf'),
+        'The first mutation did not establish the CSRF cookie').toBe(true);
+    });
 
-  test('compare returns a recommendation', async ({ devPage: page }) => {
-    await openDevPage(page, '/compare');
-    await page.getByPlaceholder('Company name').nth(0).fill('Smoke One');
-    await page.getByPlaceholder('150000').nth(0).fill('160000');
-    await page.getByPlaceholder('Company name').nth(1).fill('Smoke Two');
-    await page.getByPlaceholder('150000').nth(1).fill('150000');
-    await submitToApi(page, 'Compare Offers', '/api/compare-offers');
-    await expect(page.getByRole('heading', { name: /Comparison Results/ })).toBeVisible();
+    test('reply returns a draft', async ({ devPage: page }) => {
+      await openDevPage(page, '/reply');
+      await page.getByLabel('Recruiter message', { exact: true }).fill('Dev smoke recruiter message');
+      await submitToApi(page, /Generate Reply/, '/api/generate-reply');
+      await expect(page.getByRole('heading', { name: /Generated Reply/ })).toBeVisible();
+    });
+
+    test('compare returns a recommendation', async ({ devPage: page }) => {
+      await openDevPage(page, '/compare');
+      await page.getByPlaceholder('Company name').nth(0).fill('Smoke One');
+      await page.getByPlaceholder('150000').nth(0).fill('160000');
+      await page.getByPlaceholder('Company name').nth(1).fill('Smoke Two');
+      await page.getByPlaceholder('150000').nth(1).fill('150000');
+      await submitToApi(page, 'Compare Offers', '/api/compare-offers');
+      await expect(page.getByRole('heading', { name: /Comparison Results/ })).toBeVisible();
+    });
   });
 
   test('API documentation loads', async ({ devPage: page }) => {

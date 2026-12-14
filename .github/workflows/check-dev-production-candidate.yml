@@ -1,0 +1,38 @@
+name: Check Dev Candidate for Production (Read-Only)
+
+# Reports whether one approved SHA is the current, accepted Dev release.
+# It deploys nothing, uses no secrets, and does not gate Production yet (#800).
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Full SHA of the accepted Dev release to check
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+# Do not join recruiterreply-shared-host-promotions: a queued run in that group
+# can cancel a waiting promotion.
+concurrency:
+  group: check-dev-production-candidate
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' && github.repository == 'moojjoo/recruiterreply'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact Dev release and acceptance evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: node .github/scripts/collect-dev-production-candidate.cjs
