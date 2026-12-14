@@ -48,3 +48,13 @@ test('routine docs still require current checks, an issue link and a non-draft P
   assert.equal(validateReadiness({...input, checks:[]}).eligible, false);
   assert.equal(validateReadiness({...input, pr:{...pr,draft:true}}).eligible, false);
 });
+test('runbooks and notes for sensitive areas stay high risk', () => {
+  for (const path of ['docs/AUTHENTICATION_DESIGN.md','docs/STRIPE_WEBHOOK_SANDBOX_RUNBOOK.md','docs/AWS_DEV_DEPLOY.md',
+    'docs/SES_PASSWORD_RECOVERY_TEST_PROD_ROLLOUT.md','docs/PROD_CLOUDFRONT_IAM_READINESS.md','docs/release/evidence.md',
+    'docs/features/billing-notes.md','docs/SUBSCRIPTION_UNIT_ECONOMICS.md']) {
+    assert.equal(classifyRisk(['README.md', path]), 'high', path);
+  }
+});
+test('ordinary docs remain low risk', () => {
+  assert.equal(classifyRisk(['docs/ROADMAP.md','docs/PRODUCT_VISION.md','docs/FRONTEND_ARCHITECTURE.md','docs/features/400-email-forwarding-implementation.md']), 'low');
+});

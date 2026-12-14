@@ -6,4 +6,5 @@ No public version has been published yet.
 
 ## Unreleased
 
+- Login now explains when Google or hosted sign-in could not be completed, including how to link Google to an existing account.
 - Fixed late or repeated billing notices that could restore an ended plan or end a current one.
