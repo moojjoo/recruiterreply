@@ -26,11 +26,12 @@ test('promotion instructions use only declared workflow_dispatch inputs', () => 
 });
 
 test('promotion instructions preserve environment provenance and separate approval', () => {
-  assert.match(skill, /Test resolves from `dev`; production resolves from `test`/);
+  assert.match(skill, /Test and production both resolve from `dev`/);
+  assert.match(skill, /exact-release Dev acceptance/);
   assert.match(skill, /different SHA is a release race/);
   assert.match(skill, /fails before promotion\s+if it differs from `expected_sha`/);
   assert.match(skill, /production is a separate, deliberate action/);
-  assert.match(skill, /confirm the new successful `prod` deployment records the\s+expected Test SHA/);
+  assert.match(skill, /confirm the new successful `prod`\s+deployment records the expected Dev SHA/);
   assert.match(skill, /database_authorization/);
   assert.match(skill, /never infer database approval/);
 });
@@ -39,15 +40,34 @@ test('promotion wrappers fail closed on invalid or stale expected SHAs before re
   for (const [name, workflow] of Object.entries(workflows)) {
     assert.match(workflow, /expected_sha:\n\s+description:/, name);
     assert.match(workflow, /expected_sha:\n(?:.|\n)*?required: true/, name);
-    assert.match(workflow, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \}\}/, name);
-    assert.match(workflow, /\^\[a-f0-9\]\{40\}\$/, name);
-    assert.match(workflow, /if \(deployment\.sha !== expectedSha\)/, name);
-    assert.match(workflow, /core\.setFailed\(`Release race:/, name);
-    assert.ok(
-      workflow.indexOf('deployment.sha !== expectedSha') < workflow.indexOf("core.setOutput('sha'"),
-      `${name} must enforce the expected SHA before exposing it to the reusable promotion`,
-    );
   }
+  const testWorkflow = workflows['promote-test.yml'];
+  assert.match(testWorkflow, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \}\}/);
+  assert.match(testWorkflow, /\^\[a-f0-9\]\{40\}\$/);
+  assert.match(testWorkflow, /if \(deployment\.sha !== expectedSha\)/);
+  assert.match(testWorkflow, /core\.setFailed\(`Release race:/);
+  assert.ok(
+    testWorkflow.indexOf('deployment.sha !== expectedSha') < testWorkflow.indexOf("core.setOutput('sha'"),
+    'promote-test.yml must enforce the expected SHA before exposing it to the reusable promotion',
+  );
+});
+
+test('Production promotes straight from exact-release Dev acceptance, never from Test', () => {
+  const production = workflows['promote-prod.yml'];
+  const resolve = production.slice(production.indexOf('  resolve-source:'), production.indexOf('  promote:'));
+  assert.doesNotMatch(production, /environment = 'test'|environment: test\b/);
+  assert.doesNotMatch(resolve, /listDeployments|'test'/);
+  assert.match(resolve, /github\.ref != 'refs\/heads\/main'/);
+  assert.match(resolve, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(resolve, /APPROVED_SHA: \$\{\{ inputs\.expected_sha \}\}/);
+  assert.match(resolve, /run: node \.github\/scripts\/collect-dev-production-candidate\.cjs/);
+  assert.match(resolve, /sha: \$\{\{ steps\.release\.outputs\.sha \}\}/);
+  assert.match(resolve, /backend_digest: \$\{\{ steps\.release\.outputs\.backend_digest \}\}/);
+  assert.match(production,
+    /expected_backend_digest: \$\{\{ needs\.resolve-source\.outputs\.backend_digest \}\}/);
+  const promote = readFileSync(join(root, 'workflows/promote.yml'), 'utf8');
+  assert.match(promote, /EXPECTED_BACKEND_DIGEST: \$\{\{ inputs\.expected_backend_digest \}\}/);
+  assert.match(promote, /"\$DIGEST" != "\$EXPECTED_BACKEND_DIGEST"/);
 });
 
 test('Production migration authorization is explicit and SHA-bound', () => {

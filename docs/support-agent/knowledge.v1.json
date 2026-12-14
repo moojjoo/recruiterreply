@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-17.synthetic.1",
+  "version": "2026-12-14.synthetic.2",
   "status": "draft-owner-review-required",
   "articles": [
     {
@@ -22,6 +22,24 @@
           "path": "frontend/src/pages/Terms.tsx",
           "section": "5. AI-Generated and Informational Output"
         }
+      ],
+      "keywords": [
+        "features",
+        "tools",
+        "analyze",
+        "analysis",
+        "recruiter",
+        "message",
+        "response",
+        "respond",
+        "write",
+        "compare",
+        "comparison",
+        "offer",
+        "opportunity",
+        "organize",
+        "reply",
+        "draft"
       ]
     },
     {
@@ -39,6 +57,23 @@
           "path": "frontend/src/pages/Terms.tsx",
           "section": "5. AI-Generated and Informational Output"
         }
+      ],
+      "keywords": [
+        "ai",
+        "generated",
+        "accurate",
+        "accuracy",
+        "inaccurate",
+        "mistake",
+        "wrong",
+        "review",
+        "check",
+        "edit",
+        "approve",
+        "hiring",
+        "decision",
+        "decide",
+        "choose"
       ]
     },
     {
@@ -56,6 +91,20 @@
           "path": "frontend/src/pages/PrivacyPolicy.tsx",
           "section": "3. Google and Gmail Access"
         }
+      ],
+      "keywords": [
+        "gmail",
+        "google",
+        "inbox",
+        "connect",
+        "disconnect",
+        "revoke",
+        "authorize",
+        "authorization",
+        "permission",
+        "access",
+        "required",
+        "optional"
       ]
     },
     {
@@ -77,6 +126,20 @@
           "path": "frontend/src/pages/PrivacyPolicy.tsx",
           "section": "2. How We Use Information"
         }
+      ],
+      "keywords": [
+        "own",
+        "ownership",
+        "content",
+        "data",
+        "personal",
+        "information",
+        "sell",
+        "share",
+        "advertising",
+        "ads",
+        "privacy",
+        "private"
       ]
     },
     {
@@ -96,7 +159,8 @@
           "path": "frontend/src/pages/Terms.tsx",
           "section": "9. Fees and Changes"
         }
-      ]
+      ],
+      "keywords": []
     },
     {
       "id": "access",
@@ -119,7 +183,8 @@
           "path": "frontend/src/pages/PrivacyPolicy.tsx",
           "section": "7. Your Privacy Rights"
         }
-      ]
+      ],
+      "keywords": []
     }
   ]
 }

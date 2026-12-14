@@ -33,6 +33,13 @@ function issueNumberFromPullRequest(pr) {
       ids.add(match[1]);
     }
   }
+  // GitHub also honors past-tense and mid-sentence closing keywords. Count each
+  // same-repository one, and fail closed on any other closing target.
+  for (const match of body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[ \t]*:?[ \t]+([^\s,;)]+)/gi)) {
+    const target = match[1].replace(/[.:!?]+$/, '');
+    if (/^#\d+$/.test(target)) ids.add(target.slice(1));
+    else if (/#\d|\/(?:issues|pull)\/\d/i.test(target)) return null;
+  }
   if (ids.size !== 1) return null;
   const id = Number([...ids][0]);
   return Number.isSafeInteger(id) && id > 0 ? id : null;

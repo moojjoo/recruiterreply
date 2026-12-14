@@ -9,7 +9,8 @@ const PORT = 4173;
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testIgnore: '**/authenticated/**',
+  // Live and credentialed suites have their own configs.
+  testIgnore: ['**/authenticated/**', '**/google-live/**'],
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
   forbidOnly: !!process.env.CI,

@@ -200,6 +200,10 @@ async function main() {
       `- Commit: \`${result.sha}\``, `- Backend digest: \`${result.backendDigest}\``,
       `- Dev deployment: ${result.deploymentId}`, `- Build run: ${result.buildRunId}`,
       `- Acceptance run: ${result.acceptanceRunId}`);
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT,
+        `sha=${result.sha}\nbackend_digest=${result.backendDigest}\n`);
+    }
   } catch (error) {
     const reason = String(error.message).split('\n')[0].replace(/[`<>]/g, '');
     lines.push('**NOT ELIGIBLE.** Nothing was deployed.', '', `- Reason: ${reason}`);
