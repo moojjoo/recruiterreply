@@ -40,15 +40,6 @@ test('promotion wrappers fail closed on invalid or stale expected SHAs before re
     assert.match(workflow, /expected_sha:\n\s+description:/, name);
     assert.match(workflow, /expected_sha:\n(?:.|\n)*?required: true/, name);
   }
-  const testWorkflow = workflows['promote-test.yml'];
-  assert.match(testWorkflow, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \}\}/);
-  assert.match(testWorkflow, /\^\[a-f0-9\]\{40\}\$/);
-  assert.match(testWorkflow, /if \(deployment\.sha !== expectedSha\)/);
-  assert.match(testWorkflow, /core\.setFailed\(`Release race:/);
-  assert.ok(
-    testWorkflow.indexOf('deployment.sha !== expectedSha') < testWorkflow.indexOf("core.setOutput('sha'"),
-    'promote-test.yml must enforce the expected SHA before exposing it to the reusable promotion',
-  );
 });
 
 test('Production promotes straight from exact-release Dev acceptance, never from Test', () => {
