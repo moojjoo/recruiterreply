@@ -200,3 +200,65 @@ test('records one honest terminal outcome', () => {
     rmSync(directory, {recursive: true, force: true});
   }
 });
+
+function report(statuses) {
+  return {suites: [{title: 'auth.setup.ts', specs: [
+    {title: 'verify CI identity before live QA', tests: [{projectName: 'dev-auth-setup', results: [{status: statuses.before}]}]},
+  ]}, {title: 'authenticated.spec.ts', specs: [
+    {title: 'refreshing keeps the session', tests: [{projectName: 'dev-authenticated', results: statuses.journey}]},
+  ]}, {title: 'identity-after.check.ts', specs: [
+    {title: 'verify CI identity after live QA', tests: [{projectName: 'dev-identity-after', results: [{status: statuses.after}]}]},
+  ]}]};
+}
+
+test('summarizes each journey without error details', () => {
+  const journeys = acceptance.summarizeJourneys(report({
+    before: 'passed', after: 'passed',
+    journey: [{status: 'failed', error: {message: 'secret-bearing text'}}, {status: 'passed'}],
+  }));
+  assert.deepEqual(journeys.map(j => j.status), ['passed', 'passed', 'passed']);
+  assert.equal(journeys[1].attempts, 2);
+  assert.equal(journeys[1].journey, 'dev-authenticated › authenticated.spec.ts › refreshing keeps the session');
+  assert.doesNotMatch(JSON.stringify(journeys), /secret-bearing/);
+  assert.equal(acceptance.overallStatus(journeys, true), 'passed');
+});
+
+test('skipped, interrupted, or missing journeys never pass', () => {
+  const skipped = acceptance.summarizeJourneys(report({before: 'passed', after: 'skipped', journey: [{status: 'passed'}]}));
+  assert.equal(acceptance.overallStatus(skipped, true), 'blocked');
+  const notRun = acceptance.summarizeJourneys(report({before: 'passed', after: 'passed', journey: []}));
+  assert.equal(notRun[1].status, 'not-run');
+  assert.equal(acceptance.overallStatus(notRun, true), 'blocked');
+  const timedOut = acceptance.summarizeJourneys(report({before: 'passed', after: 'passed', journey: [{status: 'timedOut'}]}));
+  assert.equal(acceptance.overallStatus(timedOut, true), 'failed');
+  const missingIdentity = acceptance.summarizeJourneys({suites: []});
+  assert.deepEqual(missingIdentity.map(j => j.status), ['not-run', 'not-run']);
+  assert.equal(acceptance.overallStatus(missingIdentity, true), 'blocked');
+  const allPassed = acceptance.summarizeJourneys(report({before: 'passed', after: 'passed', journey: [{status: 'passed'}]}));
+  assert.equal(acceptance.overallStatus(allPassed, false), 'failed');
+});
+
+test('records report outcomes and blocks an unreadable report', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'acceptance-report-'));
+  const previous = process.env.ACCEPTANCE_OUTCOME_PATH;
+  process.env.ACCEPTANCE_OUTCOME_PATH = join(directory, 'outcome.json');
+  try {
+    acceptance.writeOutcome('not-run', env);
+    const blocked = acceptance.recordReport(join(directory, 'missing.json'), 0, env);
+    assert.equal(blocked.status, 'blocked');
+    assert.equal(blocked.schema_version, 2);
+
+    acceptance.writeOutcome('not-run', env);
+    const reportPath = join(directory, 'report.json');
+    require('node:fs').writeFileSync(reportPath, JSON.stringify(report({
+      before: 'passed', after: 'passed', journey: [{status: 'passed'}],
+    })));
+    const passed = acceptance.recordReport(reportPath, 0, env);
+    assert.equal(passed.status, 'passed');
+    assert.equal(passed.journeys.length, 3);
+  } finally {
+    if (previous === undefined) delete process.env.ACCEPTANCE_OUTCOME_PATH;
+    else process.env.ACCEPTANCE_OUTCOME_PATH = previous;
+    rmSync(directory, {recursive: true, force: true});
+  }
+});

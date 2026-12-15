@@ -2,6 +2,7 @@ import { test as setup, expect, type Locator, type Page, type TestInfo } from '@
 import { mkdir } from 'node:fs/promises';
 import { authDirectory, baseURL, storageStates } from '../../../playwright.auth.config';
 import { generateTotp } from './totp';
+import { recordIdentityBeforeQa } from './identity';
 
 const { approvedAuthenticationHosts } = require('../../../.github/scripts/authenticated-auth-hosts.cjs') as {
   approvedAuthenticationHosts: (prefixHosts: string, nativeAppHost: string, environment: string) => Set<string>;
@@ -218,3 +219,14 @@ for (const [sessionLabel, storageStatePath] of Object.entries(storageStates)) {
     await authenticateSession(page, testInfo, sessionLabel, storageStatePath);
   });
 }
+
+// Runs after every session above (one worker, file order). Live QA must not
+// start unless the application session belongs to the expected CI account.
+setup('verify CI identity before live QA', async ({ browser }) => {
+  const context = await browser.newContext({ storageState: storageStates.baseline });
+  try {
+    await recordIdentityBeforeQa(await context.newPage());
+  } finally {
+    await context.close();
+  }
+});

@@ -27,7 +27,15 @@ export default defineConfig({
   forbidOnly: true,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
-  reporter: process.env.CI ? [['line'], ['html', { outputFolder: 'playwright-auth-report', open: 'never' }]] : 'list',
+  // The JSON report feeds per-journey acceptance outcomes. Traces, screenshots
+  // and video stay off, so it holds titles and statuses, not page content.
+  reporter: process.env.CI
+    ? [
+        ['line'],
+        ['html', { outputFolder: 'playwright-auth-report', open: 'never' }],
+        ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE || 'playwright-auth-results.json' }],
+      ]
+    : 'list',
   use: {
     ...devices['Desktop Chrome'],
     baseURL,
@@ -49,6 +57,11 @@ export default defineConfig({
       name: `${environment}-authenticated`,
       testMatch: /.*\.spec\.ts/,
       dependencies: [`${environment}-auth-setup`],
+    },
+    {
+      name: `${environment}-identity-after`,
+      testMatch: /identity-after\.check\.ts/,
+      dependencies: [`${environment}-authenticated`],
     },
   ],
 });
