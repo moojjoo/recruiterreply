@@ -149,15 +149,16 @@ public sealed class SubscriptionEconomicsService : ISubscriptionEconomicsService
                     break;
                 case StripeBillingFactTypes.InvoicePaid:
                     result.Add(new(fact.StripeEventId, fact.ObjectId, fact.SubscriptionId ?? "", SubscriptionEconomicsFactType.InvoicePaid,
-                        fact.OccurredAt, mode, PlanFor(fact.SubscriptionId), currency, fact.AmountMinor));
+                        fact.OccurredAt, mode, PlanFor(fact.SubscriptionId), currency, fact.AmountMinor,
+                        FeeMinor: fact.FeeMinor, TaxMinor: fact.TaxMinor));
                     break;
                 case StripeBillingFactTypes.InvoicePaymentFailed:
                     result.Add(new(fact.StripeEventId, fact.ObjectId, fact.SubscriptionId ?? "", SubscriptionEconomicsFactType.PaymentFailed,
                         fact.OccurredAt, mode, PlanFor(fact.SubscriptionId), currency, fact.AmountMinor));
                     break;
                 case StripeBillingFactTypes.Refund:
-                    result.Add(new(fact.StripeEventId, fact.ObjectId, "", SubscriptionEconomicsFactType.Refund,
-                        fact.OccurredAt, mode, "unknown", currency, fact.AmountMinor));
+                    result.Add(new(fact.StripeEventId, fact.ObjectId, fact.SubscriptionId ?? "", SubscriptionEconomicsFactType.Refund,
+                        fact.OccurredAt, mode, PlanFor(fact.SubscriptionId), currency, fact.AmountMinor));
                     break;
             }
         }

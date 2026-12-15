@@ -38,11 +38,13 @@ const ReportColumn: React.FC<{ title: string; report: SubscriptionEconomicsRepor
     ["Paid active subscriptions", formatCount(report.paidActive)],
     ["Trials started", formatCount(report.trialsStarted)],
     ["Cash collected", formatMoney(money?.cashCollectedMinor ?? null, currency)],
+    ["Tax included in payments", formatMoney(money?.taxMinor ?? null, currency)],
     ["Refunds", formatMoney(money?.refundsMinor ?? null, currency)],
+    ["Stripe fees", formatMoney(money?.stripeFeesMinor ?? null, currency)],
     ["Failed payments", formatCount(report.failedPaymentInvoices)],
     ["Failed payments recovered", formatCount(report.recoveredPaymentInvoices)],
     ["AI cost", formatMoney(money?.aiCostMinor ?? null, currency)],
-    ["Contribution margin", formatMoney(money?.contributionMinor ?? null, currency)],
+    ["Contribution (cash basis)", formatMoney(money?.contributionMinor ?? null, currency)],
   ];
   return (
     <Card className="p-4">
@@ -175,7 +177,9 @@ export const OwnerRevenue: React.FC = () => {
                       <th scope="col" className="text-right">MRR</th>
                       <th scope="col" className="text-right">Cash collected</th>
                       <th scope="col" className="text-right">AI cost</th>
-                      <th scope="col" className="text-right">Cash less AI cost</th>
+                      <th scope="col" className="text-right">Refunds</th>
+                      <th scope="col" className="text-right">Stripe fees</th>
+                      <th scope="col" className="text-right">Contribution</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -186,7 +190,9 @@ export const OwnerRevenue: React.FC = () => {
                         <td className="text-right">{formatMoney(plan.contractedMrrMinor)}</td>
                         <td className="text-right">{formatMoney(plan.cashCollectedMinorByCurrency.USD ?? null)}</td>
                         <td className="text-right">{formatMoney(plan.aiCostMinor)}</td>
-                        <td className="text-right">{formatMoney(plan.usdCashLessAiCostMinor)}</td>
+                        <td className="text-right">{formatMoney(plan.usdRefundsMinor)}</td>
+                        <td className="text-right">{formatMoney(plan.usdStripeFeesMinor)}</td>
+                        <td className="text-right">{formatMoney(plan.usdContributionMinor)}</td>
                       </tr>
                     ))}
                   </tbody>

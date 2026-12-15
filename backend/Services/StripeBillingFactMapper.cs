@@ -79,8 +79,13 @@ public static class StripeBillingFactMapper
             return null;
         return new StripeBillingFact(
             stripeEvent.Id, stripeEvent.Type, stripeEvent.Livemode, occurredAt, StripeBillingFactTypes.InvoicePaid, invoice.Id,
-            SubscriptionId: subscriptionId, Currency: invoice.Currency.ToLowerInvariant(), AmountMinor: invoice.AmountPaid);
+            SubscriptionId: subscriptionId, Currency: invoice.Currency.ToLowerInvariant(), AmountMinor: invoice.AmountPaid,
+            TaxMinor: InvoiceTax(invoice));
     }
+
+    /// <summary>Tax included in a paid invoice. Prices are tax-inclusive, so this is not revenue.</summary>
+    public static long? InvoiceTax(Invoice invoice) =>
+        invoice.TotalTaxes is null ? null : invoice.TotalTaxes.Sum(t => t.Amount);
 
     private static StripeBillingFact? FromFailedInvoice(Invoice invoice, Event stripeEvent, DateTimeOffset occurredAt)
     {

@@ -78,7 +78,8 @@ public static class SubscriptionEconomicsReportBuilder
             warnings.Add("AI_COST_DATA_UNAVAILABLE");
 
         var plans = active.Select(f => f.Plan)
-            .Concat(periodFacts.Where(f => f.Type is SubscriptionEconomicsFactType.InvoicePaid or SubscriptionEconomicsFactType.AiCost).Select(f => f.Plan))
+            .Concat(periodFacts.Where(f => f.Type is SubscriptionEconomicsFactType.InvoicePaid or SubscriptionEconomicsFactType.AiCost
+                or SubscriptionEconomicsFactType.Refund).Select(f => f.Plan))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(plan =>
             {
@@ -95,7 +96,19 @@ public static class SubscriptionEconomicsReportBuilder
                 long? cashLessAi = null;
                 if (planAiCost is not null && IsComplete(period, SubscriptionEconomicsFactType.InvoicePaid))
                     cashLessAi = cash.GetValueOrDefault("USD") - planAiCost.Value;
-                return new PlanEconomics(plan, planActive.Count, planMrr, cash, planAiCost, cashLessAi);
+
+                var usdFacts = periodFacts.Where(f => f.Plan == plan && f.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase)).ToList();
+                var usdInvoices = usdFacts.Where(f => f.Type == SubscriptionEconomicsFactType.InvoicePaid).ToList();
+                var usdRefunds = usdFacts.Where(f => f.Type == SubscriptionEconomicsFactType.Refund).ToList();
+                long? planRefunds = IsComplete(period, SubscriptionEconomicsFactType.Refund) && usdRefunds.All(f => f.AmountMinor.HasValue)
+                    ? usdRefunds.Sum(f => f.AmountMinor!.Value) : null;
+                long? planFees = IsComplete(period, SubscriptionEconomicsFactType.InvoicePaid) && usdInvoices.All(f => f.FeeMinor.HasValue)
+                    ? usdInvoices.Sum(f => f.FeeMinor!.Value) : null;
+                long? planTax = usdInvoices.All(f => f.TaxMinor.HasValue) ? usdInvoices.Sum(f => f.TaxMinor!.Value) : null;
+                long? planContribution = cashLessAi is not null && planRefunds is not null && planFees is not null && planTax is not null
+                    ? cashLessAi.Value - planTax.Value - planRefunds.Value - planFees.Value : null;
+                return new PlanEconomics(plan, planActive.Count, planMrr, cash, planAiCost, cashLessAi,
+                    planRefunds, planFees, planContribution);
             }).ToList();
 
         return new(period.StartUtc, period.EndUtc, period.Environment, mrr,
@@ -120,10 +133,23 @@ public static class SubscriptionEconomicsReportBuilder
         long? costTotal = SumIfComplete(costs, "AI_COST", currency, IsComplete(period, SubscriptionEconomicsFactType.AiCost), warnings);
         long? cashSubtotal = cash.HasValue && refundTotal.HasValue && costTotal.HasValue
             ? checked(cash.Value - refundTotal.Value - costTotal.Value) : null;
-        // Cash receipts are not recognized revenue; this model also lacks Stripe fees and other variable costs.
-        warnings.Add($"CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:{currency}");
-        return new(currency, cash, refundTotal, costTotal, ContributionMinor: null,
-            CashLessRefundsAndAiCostMinor: cashSubtotal);
+
+        long? fees = null, tax = null;
+        if (cash.HasValue)
+        {
+            if (invoices.Any(f => !f.FeeMinor.HasValue)) warnings.Add($"STRIPE_FEE_DATA_INCOMPLETE:{currency}");
+            else fees = invoices.Sum(f => f.FeeMinor!.Value);
+            if (invoices.Any(f => !f.TaxMinor.HasValue)) warnings.Add($"TAX_DATA_INCOMPLETE:{currency}");
+            else tax = invoices.Sum(f => f.TaxMinor!.Value);
+        }
+
+        // Cash basis: refunds are subtracted gross of any tax they return, so a refund of a taxed invoice
+        // understates contribution slightly rather than overstating it.
+        long? contribution = cashSubtotal.HasValue && fees.HasValue && tax.HasValue
+            ? checked(cashSubtotal.Value - fees.Value - tax.Value) : null;
+        if (contribution is null) warnings.Add($"CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:{currency}");
+        return new(currency, cash, refundTotal, costTotal, contribution,
+            CashLessRefundsAndAiCostMinor: cashSubtotal, StripeFeesMinor: fees, TaxMinor: tax);
     }
 
     private static long? SumIfComplete(IReadOnlyList<SubscriptionEconomicsFact> facts, string name, string currency,

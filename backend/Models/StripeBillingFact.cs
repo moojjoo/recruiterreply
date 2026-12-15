@@ -25,4 +25,6 @@ public sealed record StripeBillingFact(
     string? Plan = null,
     string? Currency = null,
     long? AmountMinor = null,
-    long? ContractedMonthlyMinor = null);
+    long? ContractedMonthlyMinor = null,
+    long? FeeMinor = null,
+    long? TaxMinor = null);
