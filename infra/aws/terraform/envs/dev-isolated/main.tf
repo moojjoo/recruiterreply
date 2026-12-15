@@ -1,5 +1,7 @@
 locals {
-  create = var.foundation == null ? 0 : 1
+  pilot       = try(var.foundation.pilot, false)
+  pilot_count = local.pilot ? 1 : 0
+  create      = var.foundation == null ? 0 : 1
 }
 
 resource "aws_vpc" "dev" {
@@ -13,6 +15,7 @@ resource "aws_vpc" "dev" {
 
 resource "aws_subnet" "dev" {
   count                   = local.create
+  availability_zone       = local.pilot ? "us-east-1a" : null
   vpc_id                  = aws_vpc.dev[0].id
   cidr_block              = cidrsubnet(var.foundation.vpc_cidr, 2, 0)
   map_public_ip_on_launch = false
@@ -30,9 +33,10 @@ resource "aws_security_group" "dev" {
   egress      = []
 }
 
-# Deliberately no instance profile, key, user_data or delivery wiring.
+# No key, bootstrap, routing or delivery wiring. Only the pilot gets a host profile.
 resource "aws_instance" "dev" {
   count                                = local.create
+  iam_instance_profile                 = local.pilot ? aws_iam_instance_profile.host[0].name : null
   ami                                  = var.foundation.ami_id
   instance_type                        = var.foundation.instance_type
   subnet_id                            = aws_subnet.dev[0].id
@@ -56,6 +60,10 @@ resource "aws_instance" "dev" {
     volume_type           = "gp3"
     volume_size           = 10
     delete_on_termination = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 
   tags = { Name = "recruiterreply-dev-isolated" }
@@ -82,4 +90,8 @@ resource "aws_volume_attachment" "dev_data" {
   device_name = "/dev/sdf"
   instance_id = aws_instance.dev[0].id
   volume_id   = aws_ebs_volume.dev_data[0].id
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
