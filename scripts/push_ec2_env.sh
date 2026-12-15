@@ -5,6 +5,12 @@ INSTANCE_ID="${1:-i-0dbe396e361ea6d56}"
 DEPLOY_PATH="${2:-/home/ubuntu/recruiterreply}"
 TARGET_SERVICE="${3:-backend-dev}"
 
+case "$TARGET_SERVICE" in
+  backend-dev) compose_options=--no-deps ;;
+  backend-test|backend-prod) compose_options= ;;
+  *) echo "Unsupported backend service" >&2; exit 2 ;;
+esac
+
 if ! command -v aws >/dev/null 2>&1; then
   echo "aws CLI is required"
   exit 1
@@ -73,8 +79,8 @@ cat >"$tmp_json" <<EOF
     "TARGET_IMAGE=\$(grep \"^\${IMAGE_VAR}=\" .env | cut -d= -f2- || true)",
     "if [ ! -x ${DEPLOY_PATH}/scripts/recruiterreply-host-preflight.sh ]; then echo Missing host preflight script; exit 1; fi",
     "sudo ${DEPLOY_PATH}/scripts/recruiterreply-host-preflight.sh \$(case \"${TARGET_SERVICE}\" in backend-dev) echo dev;; backend-test) echo test;; backend-prod) echo prod;; *) exit 1;; esac) ${DEPLOY_PATH} ${DEPLOY_PATH}/infra/aws/docker-compose.multi-env.yml",
-    "sudo docker compose --env-file .env -f infra/aws/docker-compose.multi-env.yml up -d postgres",
-    "if [ -n \"\$TARGET_IMAGE\" ] && sudo docker image inspect \"\$TARGET_IMAGE\" >/dev/null 2>&1; then sudo docker compose --env-file .env -f infra/aws/docker-compose.multi-env.yml up -d ${TARGET_SERVICE}; else echo \"Skipping ${TARGET_SERVICE}: image '\$TARGET_IMAGE' not present locally. Run deploy workflow to load/pull image.\"; fi"
+    "if [ '${TARGET_SERVICE}' != backend-dev ]; then sudo docker compose --env-file .env -f infra/aws/docker-compose.multi-env.yml up -d postgres; fi",
+    "if [ -n \"\$TARGET_IMAGE\" ] && sudo docker image inspect \"\$TARGET_IMAGE\" >/dev/null 2>&1; then sudo docker compose --env-file .env -f infra/aws/docker-compose.multi-env.yml up -d ${compose_options} ${TARGET_SERVICE}; else echo \"Skipping ${TARGET_SERVICE}: image '\$TARGET_IMAGE' not present locally. Run deploy workflow to load/pull image.\"; fi"
   ]
 }
 EOF
