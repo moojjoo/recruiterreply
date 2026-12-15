@@ -103,6 +103,17 @@ variable "enable_application_identity" {
   default     = false
 }
 
+variable "application_passwordless_email_otp_environments" {
+  description = "Dev-only pilot (#737): application pools whose managed login also offers a one-time code sent to the verified email. Empty (off) by default. Removing an environment turns the pilot off without changing password or Google sign-in."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for env in var.application_passwordless_email_otp_environments : env == "dev"])
+    error_message = "The passwordless email code pilot is approved only for Dev."
+  }
+}
+
 variable "application_identity_environments" {
   description = "Environments whose application-owned Cognito pool may be provisioned."
   type        = set(string)

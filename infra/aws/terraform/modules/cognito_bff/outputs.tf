@@ -28,3 +28,8 @@ output "machine_clients" {
   }
   sensitive = true
 }
+
+output "managed_explicit_auth_flows" {
+  description = "Auth flows this module manages on the BFF client; null while the #737 pilot is off."
+  value       = local.bff_explicit_auth_flows
+}

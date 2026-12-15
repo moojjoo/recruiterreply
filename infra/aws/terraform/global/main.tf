@@ -55,7 +55,10 @@ module "application_identity" {
   )
   ses_from_email = var.private_environment_ses_from_email
   ses_source_arn = var.private_environment_ses_source_arn
-  tags           = var.tags
+  passwordless_email_otp_enabled = contains(
+    var.application_passwordless_email_otp_environments, each.key
+  )
+  tags = var.tags
 }
 
 module "cognito_bff" {
@@ -81,7 +84,9 @@ module "cognito_bff" {
     : ["COGNITO", "Google"]
   )
   enable_managed_login_branding = contains(var.cognito_bff_managed_login_branding_environments, each.key)
-  tags                          = var.tags
+  # The client follows its pool: the pilot applies only where the application pool has it.
+  passwordless_email_otp_enabled = try(module.application_identity[each.key].passwordless_email_otp_enabled, false)
+  tags                           = var.tags
 
   # Branding must not be created before the v2 custom domain and its DNS alias.
   depends_on = [aws_route53_record.application_managed_login]
