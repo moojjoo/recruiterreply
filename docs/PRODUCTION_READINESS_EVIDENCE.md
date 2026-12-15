@@ -20,3 +20,34 @@ Checked 2026-12-14 (UTC) unless a row says otherwise. Production runs `07819c5b3
 ## How these checks were run
 
 All checks were read-only except the owner-approved #854 steps listed above (one container recreate, the SNS topic and subscription, and alarm updates). Host checks ran through SSM `AWS-RunShellScript` on the shared EC2 host, using `docker inspect`, `systemctl show`, and `journalctl`. Stripe checks were read-only `GET` calls for webhook endpoints, prices, and events. No secrets, customer identifiers, or payment details are recorded here.
+
+## Checkpoint 2026-12-15 (UTC)
+
+Read-only re-check after the 2026-12-15 Production promotion. Production runs `1a4a8ec` (Promote to Prod run [49440343950](https://github.com/moojjoo/recruiterreply/actions/runs/49440343950)). `main` is at `06c8a22`, which adds documentation only. Rows below supersede the 2026-12-14 rows where they overlap.
+
+**Decision: GO for existing customers on the current release. NO-GO for paid acquisition until the blockers below are closed.** This is an evidence assessment, not a Production change authorization.
+
+| Area | Status | Evidence (2026-12-15) | Remaining work / owner issue |
+| --- | --- | --- | --- |
+| Running release and runtime patch | **Pass** | Production backend `recruiterreply-backend-prod` runs the image promoted from accepted Dev release `1a4a8ec` on .NET 10.0.16 (#835 closed). | None |
+| GitHub release record | **Pass** | Latest `prod` deployment is `1a4a8ec`, state `success`, 2026-12-15 01:45 UTC. | None |
+| Exact-release Dev acceptance | **Pass, gate tightened** | Dev deploy [49448835747](https://github.com/moojjoo/recruiterreply/actions/runs/49448835747) passed the OIDC `/api/health/ci` smoke (the original #694 401 no longer reproduces). Acceptance [49450592954](https://github.com/moojjoo/recruiterreply/actions/runs/49450592954) verified exact SHA and digest `sha256:85c26d15…9119`, then 8 passed. | PR #880 adds per-journey outcomes and before/after CI identity checks. #694 |
+| Alerting | **Pass** | SNS `recruiterreply-backend-alerts` email subscription is confirmed. Alarms `prod-unhandled-errors`, `prod-backend-logs-missing` and `dev-unhandled-errors` are enabled and `OK`. Prod backend logs via `awslogs`. | Remove the `test-unhandled-errors` alarm with Test retirement. #831 |
+| Database backups | **Pass** | `recruiterreply-postgres-backup@prod` last ran 2026-12-15 02:00 UTC, exit 0. | `backup@test` now fails nightly (exit 1) because the Test DB was dropped; disable its timer. #831 |
+| Database restore drill | **Pass** | Monthly isolated restore (2026-12-01) passed; next 2027-01-01. | Production recovery time still not measured. |
+| Leftover restore container | **Finding** | Container `recruiterreply-restore-test` (created 2026-10-11, no ports) still holds full copies of `recruiterreply_prod`, `recruiterreply_dev`, `recruiterreply_test` and `recruiterreply_restore_20261012`. That is an untracked copy of customer data. | Owner approval to remove it. #653 |
+| Public site and TLS | **Pass** | `recruiterreply.com` 200; `www` and `http://` 301 to `https://recruiterreply.com/`; `robots.txt` and `sitemap.xml` 200; certificate valid to 2027-07-01. `api.recruiterreply.com/health` 200. Prod backend port 5003 did not answer on the host's public IP. | None |
+| Security response headers | **Fail** | `recruiterreply.com` returns no HSTS, `X-Content-Type-Options`, `X-Frame-Options` or `Referrer-Policy`. No CloudFront response headers policy exists. | PR #882 (owner applies a targeted plan). CSP needs a separate report-only rollout. #653 |
+| Production sign-in | **Known state** | `api.recruiterreply.com/api/auth/cognito/start` still returns 503; Production uses legacy Google sign-in. | Sign-in work #712/#737/#768. |
+| Live billing | **Pass with gap** | Live renewals and `invoice.paid` webhooks work (2026-12-14). The stale `recruiterreply.com` webhook endpoint was disabled 2026-12-14. | Hosted Checkout to mapped entitlement still unproven in the Dev sandbox. #655/#516 |
+| Application rollback | **Gap** | Last rollback run [42520837415](https://github.com/moojjoo/recruiterreply/actions/runs/42520837415) was 2026-11-08 against an older target. Not rehearsed for the current release path. | Owner-approved rollback rehearsal (Production change). #653 |
+| Cost | **Pass** | Monthly budget $45 with $22.51 actual spend; CloudWatch observability budget $10 with $0. Host disk 66% used. | None |
+
+### Blockers for paid acquisition
+1. Apply PR #882 security headers.
+2. Prove hosted Checkout through mapped entitlement in the Dev sandbox (#655/#516).
+3. Remove the leftover `recruiterreply-restore-test` container (owner approval).
+4. Rehearse rollback for the current release (owner approval).
+
+### How these checks were run
+Read-only: SSM `AWS-RunShellScript` on the shared host (`docker ps/inspect`, `systemctl`, `curl`, `openssl`), CloudWatch `DescribeAlarms`, SNS `ListSubscriptionsByTopic`, Budgets `DescribeBudgets`, CloudFront `ListDistributions`, GitHub deployments and Actions job logs. No secrets, customer identifiers or payment details are recorded.
