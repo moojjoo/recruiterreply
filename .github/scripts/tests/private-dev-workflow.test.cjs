@@ -69,6 +69,10 @@ test('credentialed acceptance executes only a main-ancestor revision after secre
   assert.match(credentialed.slice(browserStep), /PLAYWRIGHT_USERNAME: \$\{\{ secrets\.PLAYWRIGHT_USERNAME \}\}/);
   assert.match(credentialed, /EXPECTED_MANIFEST_HASH/);
   assert.match(credentialed, /test "\$actual_hash" = "\$EXPECTED_MANIFEST_HASH"/);
+  // Per-journey outcomes come from the report; skipped work cannot pass.
+  assert.match(credentialed, /exact-release-acceptance\.cjs record-report/);
+  assert.doesNotMatch(credentialed, /exact-release-acceptance\.cjs record passed/);
+  assert.match(credentialed, /rm -rf -- "\$PLAYWRIGHT_AUTH_DIR" "\$RUNNER_TEMP\/playwright-auth-results\.json"/);
 });
 
 test('application login waits for an allowlisted credential destination', () => {

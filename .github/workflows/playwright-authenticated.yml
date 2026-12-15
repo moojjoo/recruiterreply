@@ -213,16 +213,17 @@ jobs:
           PLAYWRIGHT_APP_PASSWORD: ${{ secrets.PLAYWRIGHT_APP_PASSWORD }}
           PLAYWRIGHT_APP_TOTP_SECRET: ${{ secrets.PLAYWRIGHT_APP_TOTP_SECRET }}
         run: |
-          set -euo pipefail
-          if npx playwright test --config=playwright.auth.config.ts; then
-            node .github/scripts/exact-release-acceptance.cjs record passed
-          else
-            node .github/scripts/exact-release-acceptance.cjs record failed
-            exit 1
-          fi
-      - name: Remove run-scoped authentication state
+          set -uo pipefail
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/playwright-auth-results.json"
+          npx playwright test --config=playwright.auth.config.ts
+          runner_exit=$?
+          # Each journey is recorded as passed, failed, skipped or not-run.
+          # Skipped or missing journeys block acceptance instead of passing it.
+          node .github/scripts/exact-release-acceptance.cjs record-report \
+            "$PLAYWRIGHT_JSON_OUTPUT_FILE" "$runner_exit"
+      - name: Remove run-scoped authentication state and raw report
         if: ${{ always() }}
-        run: rm -rf -- "$PLAYWRIGHT_AUTH_DIR"
+        run: rm -rf -- "$PLAYWRIGHT_AUTH_DIR" "$RUNNER_TEMP/playwright-auth-results.json"
       - name: Upload sanitized acceptance outcome
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

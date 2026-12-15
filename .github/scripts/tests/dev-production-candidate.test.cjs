@@ -19,8 +19,9 @@ function fixture() {
     release: {name: 'release-manifest-dev-' + sha, expired: false, workflow_run: {...source, id: 10, head_sha: sha}},
     run: {...main, id: 20, head_sha: revision, event: 'workflow_dispatch', path: '.github/workflows/playwright-authenticated.yml'},
     artifact: {name: 'exact-release-acceptance-dev-' + sha, expired: false, workflow_run: {...source, id: 20, head_sha: revision}},
-    outcome: {schema_version: 1, status: 'passed', environment: 'dev', deployedSha: sha,
-      testRevision: sha, backendDigest: digest, acceptanceRevision: revision},
+    outcome: {schema_version: 2, status: 'passed', environment: 'dev', deployedSha: sha,
+      testRevision: sha, backendDigest: digest, acceptanceRevision: revision,
+      journeys: [{journey: 'dev-auth-setup › auth.setup.ts › verify CI identity before live QA', status: 'passed', attempts: 1}, {journey: 'dev-identity-after › identity-after.check.ts › verify CI identity after live QA', status: 'passed', attempts: 1}]},
   };
 }
 
@@ -43,6 +44,10 @@ for (const [label, mutate] of Object.entries({
   'mismatched digest': x => {x.outcome.backendDigest = 'sha256:' + 'd'.repeat(64);},
   'tested revision differs': x => {x.outcome.testRevision = revision;},
   'wrong deployed environment': x => {x.outcome.environment = 'test';},
+  'legacy schema without journeys': x => {x.outcome.schema_version = 1; delete x.outcome.journeys;},
+  'missing journeys': x => {delete x.outcome.journeys;},
+  'skipped journey': x => {x.outcome.journeys[0].status = 'skipped';},
+  'missing identity-after journey': x => {x.outcome.journeys.pop();},
 })) {
   test('rejects ' + label, () => {
     const evidence = fixture();
