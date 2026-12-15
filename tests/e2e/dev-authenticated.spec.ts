@@ -104,6 +104,14 @@ test.describe('deployed Dev authenticated smoke', () => {
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   });
 
+  test('support review queue stays hidden from a regular account', async ({ devPage: page }) => {
+    // Only configured reviewers may read support tickets and agent drafts (#656). This holds
+    // whether or not SupportAgent:Enabled is on, so it never needs changing when Dev turns it on.
+    await openDevPage(page, '/dashboard');
+    expect((await getFromApi(page, '/api/support/review')).status).toBe(404);
+    expect((await getFromApi(page, '/api/support/review/metrics')).status).toBe(404);
+  });
+
   test('API documentation loads', async ({ devPage: page }) => {
     await openDevPage(page, '/api/swagger/index.html');
     await expect(page.getByRole('heading', { name: /RecruiterReply/ }).first()).toBeVisible();

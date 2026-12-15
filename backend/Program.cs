@@ -115,6 +115,11 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("frontend-telemetry", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Support intake (#656). Per IP because the limiter runs before authentication; the
+    // per-user cap is SupportAgent:MaxOpenTicketsPerUser.
+    options.AddPolicy("support-tickets", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromHours(1), QueueLimit = 0 }));
 });
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -330,6 +335,8 @@ builder.Services.AddHostedService<GmailPollingBackgroundService>();
 
 // Off unless CareerAgent:Enabled is set for this environment.
 builder.Services.AddCareerAgent(builder.Configuration);
+// Off unless SupportAgent:Enabled is set for this environment (#656).
+builder.Services.AddSupportAgent(builder.Configuration);
 
 var app = builder.Build();
 
