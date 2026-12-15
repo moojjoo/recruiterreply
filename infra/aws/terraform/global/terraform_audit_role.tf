@@ -37,8 +37,8 @@ locals {
   # Existing Dev application pool (recruiterreply-dev-application), read for
   # the targeted read-only plan only. Replacement requires updating this ID.
   terraform_audit_dev_application_user_pool_id = "us-east-1_f4JkHbZt8"
-  terraform_audit_private_environments         = ["dev", "test"]
-  terraform_audit_bff_session_environments     = ["dev", "test", "prod"]
+  terraform_audit_private_environments         = ["dev"]
+  terraform_audit_bff_session_environments     = ["dev", "prod"]
 }
 
 data "aws_kms_alias" "terraform_audit_bff_session" {
@@ -138,7 +138,7 @@ data "aws_iam_policy_document" "terraform_audit" {
     sid     = "ReadManagedCloudWatchLogGroupTags"
     actions = ["logs:ListTagsForResource"]
     resources = [
-      for env in ["dev", "test", "prod"] :
+      for env in ["dev", "prod"] :
       "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/recruiterreply/${env}/backend"
     ]
   }
@@ -215,7 +215,7 @@ data "aws_iam_policy_document" "terraform_audit" {
       "cloudwatch:ListTagsForResource",
     ]
     resources = [
-      for env in ["dev", "test", "prod"] :
+      for env in ["dev", "prod"] :
       "arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${var.app_name}-${env}-unhandled-errors"
     ]
   }

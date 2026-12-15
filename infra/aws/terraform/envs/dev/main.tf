@@ -6,7 +6,6 @@ module "logging" {
   app_name = var.app_name
   environments = {
     dev  = 7
-    test = 14
     prod = 30
   }
   alert_email = var.backend_alert_email

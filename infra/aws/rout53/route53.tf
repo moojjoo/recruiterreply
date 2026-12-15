@@ -71,12 +71,6 @@ variable "dev_cloudfront_domain_name" {
   default     = ""
 }
 
-variable "test_cloudfront_domain_name" {
-  description = "CloudFront domain for test frontend (for example d222222abcdef8.cloudfront.net)."
-  type        = string
-  default     = ""
-}
-
 variable "prod_cloudfront_domain_name" {
   description = "CloudFront domain for prod frontend (for example d333333abcdef8.cloudfront.net)."
   type        = string
@@ -102,19 +96,6 @@ resource "aws_route53_record" "frontend_dev" {
 
   alias {
     name                   = var.dev_cloudfront_domain_name
-    zone_id                = var.cloudfront_zone_id
-    evaluate_target_health = false
-  }
-}
-
-resource "aws_route53_record" "frontend_test" {
-  count   = var.create_frontend_records && var.test_cloudfront_domain_name != "" ? 1 : 0
-  zone_id = aws_route53_zone.root.zone_id
-  name    = "test.${var.domain_name}"
-  type    = "A"
-
-  alias {
-    name                   = var.test_cloudfront_domain_name
     zone_id                = var.cloudfront_zone_id
     evaluate_target_health = false
   }
@@ -150,14 +131,6 @@ resource "aws_route53_record" "frontend_prod_www" {
 resource "aws_route53_record" "api_dev" {
   zone_id = aws_route53_zone.root.zone_id
   name    = "api-dev.${var.domain_name}"
-  type    = "A"
-  ttl     = 300
-  records = [var.api_target_ipv4]
-}
-
-resource "aws_route53_record" "api_test" {
-  zone_id = aws_route53_zone.root.zone_id
-  name    = "api-test.${var.domain_name}"
   type    = "A"
   ttl     = 300
   records = [var.api_target_ipv4]

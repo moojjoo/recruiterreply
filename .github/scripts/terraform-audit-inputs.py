@@ -15,7 +15,6 @@ MAX_PACKAGE_BYTES = 50 * 1024 * 1024
 # otherwise cause synthetic Lambda updates and downstream CloudFront changes.
 PACKAGE_PATHS = {
     "dev": Path("/tmp/recruiterreply-edge-dev-356-v2.zip"),
-    "test": Path("/tmp/recruiterreply-test-edge.zip"),
 }
 
 
@@ -59,7 +58,7 @@ def describe(function_name):
 
 
 def prepare(manifest, output, get_metadata=describe, get_bytes=download, package_paths=None):
-    if set(manifest) != {"variables", "packages"} or set(manifest["packages"]) != {"dev", "test"}:
+    if set(manifest) != {"variables", "packages"} or set(manifest["packages"]) != {"dev"}:
         raise ValueError("Invalid audit manifest")
     variables = dict(manifest["variables"])
     if "private_edge_package_files" in variables:
@@ -120,14 +119,14 @@ def main():
         prepare(json.loads(Path(args.manifest).read_text()), args.output)
     except ReviewedPackageMismatch as exc:
         # Only print the environment identifier from the validated manifest.
-        environment = exc.environment if exc.environment in ("dev", "test") else "unknown"
+        environment = exc.environment if exc.environment in ("dev",) else "unknown"
         print(f"::error::Reviewed {environment} edge package checksum does not match deployed metadata; stop and review package provenance.", file=sys.stderr)
         return 1
     except Exception:
         # AWS errors may include signed download URLs. Never echo exceptions.
         print("::error::Audit input preparation failed; check reviewed metadata, package checksums and read permissions.", file=sys.stderr)
         return 1
-    print("Global audit inputs prepared; Dev/Test edge ZIP checksums verified.")
+    print("Global audit inputs prepared; Dev edge ZIP checksum verified.")
     return 0
 
 

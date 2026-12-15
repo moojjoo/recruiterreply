@@ -23,14 +23,14 @@ class AuditInputsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.output = Path(self.temp.name) / "prepared"
-        self.package_paths = {env: Path(self.temp.name) / f"{env}.zip" for env in ("dev", "test")}
+        self.package_paths = {env: Path(self.temp.name) / f"{env}.zip" for env in ("dev",)}
         self.payload = b"opaque-reviewed-zip-never-executed"
         self.digest = base64.b64encode(hashlib.sha256(self.payload).digest()).decode()
         self.manifest = {
             "variables": {"enable_private_environment_identity": True},
             "packages": {
                 env: {"function_name": f"recruiterreply-{env}-private-edge", "sha256_base64": self.digest}
-                for env in ("dev", "test")
+                for env in ("dev",)
             },
         }
         self.metadata = Mock(return_value={"sha": self.digest, "url": "https://packages.s3.amazonaws.com/code?signature=private"})
@@ -46,7 +46,7 @@ class AuditInputsTests(unittest.TestCase):
     def test_reviewed_manifest_pins_pass_allowlist_validation(self):
         manifest = json.loads(REVIEWED_MANIFEST.read_text())
         pins = {env: package["sha256_base64"] for env, package in manifest["packages"].items()}
-        self.assertEqual(set(pins), {"dev", "test"})
+        self.assertEqual(set(pins), {"dev"})
         for digest in pins.values():
             self.assertEqual(len(base64.b64decode(digest, validate=True)), 32)
         metadata = Mock(side_effect=lambda name: {"sha": pins[name.split("-")[1]], "url": "https://packages.s3.amazonaws.com/code"})
@@ -59,7 +59,7 @@ class AuditInputsTests(unittest.TestCase):
         destination = self.prepare()
         variables = json.loads(destination.read_text())
         self.assertTrue(variables["enable_private_environment_identity"])
-        self.assertEqual(set(variables["private_edge_package_files"]), {"dev", "test"})
+        self.assertEqual(set(variables["private_edge_package_files"]), {"dev"})
         for path in variables["private_edge_package_files"].values():
             self.assertEqual(Path(path).read_bytes(), self.payload)
             self.assertEqual(Path(path).stat().st_mode & 0o777, 0o600)
@@ -117,10 +117,11 @@ class AuditInputsTests(unittest.TestCase):
 
     def test_cleanup_removes_only_its_own_symlinks_even_after_target_removal(self):
         self.package_paths["dev"].symlink_to(self.output / "dev.zip")
-        self.package_paths["test"].write_text("keep-existing-file")
+        unrelated = Path(self.temp.name) / "unrelated-existing.zip"
+        unrelated.write_text("keep-existing-file")
         AUDIT.cleanup(self.output, self.package_paths)
         self.assertFalse(self.package_paths["dev"].is_symlink())
-        self.assertEqual(self.package_paths["test"].read_text(), "keep-existing-file")
+        self.assertEqual(unrelated.read_text(), "keep-existing-file")
         self.package_paths["dev"].symlink_to(Path(self.temp.name) / "unrelated.zip")
         AUDIT.cleanup(self.output, self.package_paths)
         self.assertTrue(self.package_paths["dev"].is_symlink())

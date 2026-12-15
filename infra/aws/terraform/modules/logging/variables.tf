@@ -6,7 +6,7 @@ variable "app_name" {
 variable "environments" {
   description = "Environment name to CloudWatch retention days."
   type        = map(number)
-  default     = { dev = 7, test = 14, prod = 30 }
+  default     = { dev = 7, prod = 30 }
 }
 
 variable "tags" {

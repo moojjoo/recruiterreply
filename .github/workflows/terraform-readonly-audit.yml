@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        root: [global, envs/dev, envs/test, envs/prod]
+        root: [global, envs/dev, envs/prod]
     defaults:
       run:
         working-directory: infra/aws/terraform/${{ matrix.root }}
