@@ -14,7 +14,7 @@
 4. **Implement:** after explicit approval, create a feature branch from `main` (or assign an authorized coding agent). Reference the issue number in the branch and PR. Title the PR `RR-<issue>: <summary>` using the linked RecruiterReply issue number without zero padding. Keep `Refs #<issue>` or `Dev-Completes: #<issue>` in the PR body because title prefixes do not drive issue reconciliation.
 5. **Review:** coding agent opens a ready-for-review PR, addresses any review findings and passes required checks; Copilot review is optional, not a blocking requirement for a solo developer. For `/execute`, the owner's instruction authorizes merge and deployment to **dev** so the owner can inspect the running feature there; Windows + VS Code review is optional for dev.
 6. **Release:** follow the repository's **existing** GitHub Actions build and promotion process; do not alter workflows or promote to production without explicit authorization.
-7. **Close:** merge the validated PR under the authorized `/execute` dev workflow, link it to the issue, and close the issue when acceptance criteria are met. Test and production require separate explicit owner approval.
+7. **Close:** merge the validated PR under the authorized `/execute` dev workflow, link it to the issue, and close the issue when acceptance criteria are met. Production requires separate explicit owner approval. There is no Test stage; releases go from Dev straight to Production (#831).
 
 ## Build and DEV deployment workflow
 
@@ -116,4 +116,4 @@ Keep the existing Dev acceptance and reconciliation workflow for changes whose a
 
 ## Disabled delegated Dev authorization proposal (#704)
 
-The repository contains an inert, read-only contract for a possible distinct GitHub App delegated Dev identity. It is explicitly disabled, has no live App identifiers, cannot merge or dispatch workflows, and does not change the owner-only `/execute-dev` policy. See [the security design](security/guru-dev-delegation.md). Creating/installing an App, adding write capability, pinning live identifiers, or activating delegation requires a separate security review and explicit owner approval. Test and Production remain owner-only.
+The repository contains an inert, read-only contract for a possible distinct GitHub App delegated Dev identity. It is explicitly disabled, has no live App identifiers, cannot merge or dispatch workflows, and does not change the owner-only `/execute-dev` policy. See [the security design](security/guru-dev-delegation.md). Creating/installing an App, adding write capability, pinning live identifiers, or activating delegation requires a separate security review and explicit owner approval. Production remains owner-only.

@@ -50,7 +50,7 @@ RecruiterReply follows a [WCAG 2.2 Level AA review process](docs/DEVELOPMENT_WOR
 
 ### Environment topology
 
-Dedicated physical Dev/Production isolation is a planned target, not a completed repository claim. The current [shared-host operations runbook](docs/SHARED_EC2_OPERATIONS_RUNBOOK.md) documents one-host safety controls and split criteria. The checked-in multi-environment Compose file defines separate Dev, Test, and Production application/database names while referencing one PostgreSQL service and placeholder superuser settings. That configuration is repository evidence only; it does not by itself verify the live topology or credentials.
+Dedicated physical Dev/Production isolation is a planned target, not a completed repository claim. The current [shared-host operations runbook](docs/SHARED_EC2_OPERATIONS_RUNBOOK.md) documents one-host safety controls and split criteria. The Test environment was retired in December 2026 (#831): its container, database, frontend bucket and DNS were removed, and releases go from Dev straight to Production. The checked-in multi-environment Compose file still defines separate Dev, Test, and Production application/database names (the Test service is unused) while referencing one PostgreSQL service and placeholder superuser settings. That configuration is repository evidence only; it does not by itself verify the live topology or credentials.
 
 ## Local development (Ubuntu/WSL)
 
