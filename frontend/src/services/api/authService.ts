@@ -1,5 +1,5 @@
 import apiClient from "./apiClient";
-import { User } from "../../types/index";
+import { LinkedIdentity, PendingIdentityLink, SignInMethod, User } from "../../types/index";
 
 export const authService = {
   login: (email: string, password: string) =>
@@ -23,8 +23,13 @@ export const authService = {
     '/auth/cognito/start',
     provider ? { params: { provider } } : undefined,
   ),
-  cognitoLinkGoogleStart: (replaceExisting = false) => apiClient.post<{ authorizationUrl: string }>(
-    `/auth/cognito/link/start?replaceExisting=${replaceExisting ? 'true' : 'false'}`),
+  cognitoLinkStart: (method: SignInMethod, replaceExisting = false) => apiClient.post<{ authorizationUrl: string }>(
+    '/auth/cognito/link/start', undefined, { params: { method, replaceExisting } }),
+  getIdentities: () => apiClient.get<LinkedIdentity[]>('/auth/identities'),
+  getPendingLink: () => apiClient.get<PendingIdentityLink>('/auth/cognito/link/pending'),
+  confirmPendingLink: () => apiClient.post<{ method: SignInMethod; outcome: string; signedOut: boolean }>(
+    '/auth/cognito/link/confirm'),
+  cancelPendingLink: () => apiClient.post('/auth/cognito/link/cancel'),
   getCurrentUser: () => apiClient.get<User>("/auth/me"),
   logout: () => apiClient.post("/auth/logout"),
 };

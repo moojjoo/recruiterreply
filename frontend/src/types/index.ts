@@ -6,6 +6,23 @@ export interface User {
   createdAt: string;
 }
 
+// Sign-in methods linked to one profile (#712)
+export type SignInMethod = "email" | "google";
+
+export interface LinkedIdentity {
+  method: SignInMethod | null;
+  maskedEmail: string;
+  linkedAt: string;
+  currentSession: boolean;
+}
+
+export interface PendingIdentityLink {
+  method: SignInMethod;
+  maskedEmail: string;
+  replacesExisting: boolean;
+  expiresAt: string;
+}
+
 // Billing Types
 export type SubscriptionTier = "free" | "professional" | "recruiter_pro";
 

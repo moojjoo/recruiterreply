@@ -47,7 +47,7 @@ public sealed class BffSessionAuthenticationHandler : AuthenticationHandler<Auth
             if (user is null) return AuthenticateResult.Fail("BFF session user is inactive.");
             var identityStillLinked = await _db.UserIdentities.AsNoTracking().AnyAsync(identity =>
                 identity.UserId == session.UserId && identity.Provider == "cognito" &&
-                identity.Subject == session.ProviderSubject, Context.RequestAborted);
+                identity.Subject == session.ProviderSubject && identity.RevokedAt == null, Context.RequestAborted);
             if (!identityStillLinked) return AuthenticateResult.Fail("BFF session identity is no longer linked.");
 
             var claims = new List<Claim>

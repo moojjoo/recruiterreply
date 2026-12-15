@@ -1156,11 +1156,20 @@ namespace RecruiterReply.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_used_at");
 
+                    b.Property<string>("Method")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("method");
+
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
                         .HasColumnName("provider");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
 
                     b.Property<string>("Subject")
                         .IsRequired()
@@ -1178,7 +1187,14 @@ namespace RecruiterReply.Migrations
                         .IsUnique();
 
                     b.HasIndex("UserId", "Provider")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_user_identities_user_id_provider_unclassified")
+                        .HasFilter("method IS NULL AND revoked_at IS NULL");
+
+                    b.HasIndex("UserId", "Provider", "Method")
+                        .IsUnique()
+                        .HasDatabaseName("IX_user_identities_user_id_provider_method_active")
+                        .HasFilter("method IS NOT NULL AND revoked_at IS NULL");
 
                     b.ToTable("user_identities", (string)null);
                 });

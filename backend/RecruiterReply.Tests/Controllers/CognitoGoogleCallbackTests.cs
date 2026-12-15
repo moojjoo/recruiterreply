@@ -21,7 +21,7 @@ public sealed class CognitoGoogleCallbackTests
         var cognito = new Mock<ICognitoBffService>();
         var sessions = new Mock<IBffSessionStore>(MockBehavior.Strict);
         var tokens = new CognitoTokenSet("synthetic-access", "synthetic-refresh", "api/read",
-            new CognitoIdentity("google-federated-subject", "google@example.test", "Test", "User"));
+            new CognitoIdentity("google-federated-subject", "google@example.test", "Test", "User", Method: IdentityMethods.Google));
         cognito.Setup(service => service.CompleteLoginAsync(It.IsAny<HttpContext>(), "code", "state", It.IsAny<CancellationToken>()))
             .ReturnsAsync(tokens);
         BffSession? saved = null;
@@ -72,7 +72,7 @@ public sealed class CognitoGoogleCallbackTests
         var setup = cognito.Setup(service => service.CompleteLoginAsync(It.IsAny<HttpContext>(), "code", "state", It.IsAny<CancellationToken>()));
         if (scenario == "invalid-callback") setup.ThrowsAsync(new InvalidOperationException("synthetic internal detail"));
         else setup.ReturnsAsync(new CognitoTokenSet("access", "refresh", "api/read",
-            new CognitoIdentity("subject", user.Email, null, null)));
+            new CognitoIdentity("subject", user.Email, null, null, Method: IdentityMethods.Email)));
         var sessions = new Mock<IBffSessionStore>(MockBehavior.Strict);
         var controller = CreateController(db, cognito.Object, sessions.Object);
         var result = await controller.CognitoCallback("code", "state", CancellationToken.None);

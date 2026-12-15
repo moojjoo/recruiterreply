@@ -125,6 +125,7 @@ builder.Services.AddSingleton<IAmazonDynamoDB>(_ => new AmazonDynamoDBClient());
 builder.Services.AddSingleton<IAmazonKeyManagementService>(_ => new AmazonKeyManagementServiceClient());
 builder.Services.AddSingleton<IBffSessionStore, DynamoDbBffSessionStore>();
 builder.Services.AddSingleton<ICognitoBffService, CognitoBffService>();
+builder.Services.AddScoped<IIdentityLinkService, IdentityLinkService>();
 builder.Services.AddScoped<IOrganizationAuthorizationService, OrganizationAuthorizationService>();
 
 var githubOidcOptions = new GitHubActionsOidcPolicyOptions(

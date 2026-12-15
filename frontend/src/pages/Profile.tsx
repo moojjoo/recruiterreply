@@ -8,7 +8,7 @@ import { Button } from "../components/common/Button";
 import { Modal } from "../components/common/Modal";
 import { LoadingSpinner } from "../components/common/LoadingSpinner";
 import { gmailService } from "../services/api/gmailService";
-import { authService } from "../services/api/authService";
+import { SignInMethods } from "../components/auth/SignInMethods";
 import { isCookieAuthEnabled } from "../services/authMode";
 import { billingService } from "../services/api/billingService";
 import { GmailStatus, UsageStatus } from "../types/index";
@@ -37,7 +37,6 @@ export const Profile: React.FC = () => {
   const [isLoadingStatus, setIsLoadingStatus] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
-  const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
 
   const [usageStatus, setUsageStatus] = useState<UsageStatus | null>(null);
   const [isLoadingUsage, setIsLoadingUsage] = useState(true);
@@ -60,7 +59,7 @@ export const Profile: React.FC = () => {
 
   useEffect(() => {
     if (searchParams.get("error") === "cognito_link_failed") {
-      showToast("Google account could not be linked. No account changes were made.", "error", 0);
+      showToast("That sign-in method could not be linked. No account changes were made.", "error", 0);
     }
   }, [searchParams, showToast]);
 
@@ -166,20 +165,6 @@ export const Profile: React.FC = () => {
     }
   };
 
-  const handleLinkGoogle = async () => {
-    const confirmed = window.confirm(
-      "Link this Google account to your RecruiterReply account? If a different Google account is already linked, it will be replaced.");
-    if (!confirmed) return;
-    setIsLinkingGoogle(true);
-    try {
-      const response = await authService.cognitoLinkGoogleStart(true);
-      window.location.href = response.data.authorizationUrl;
-    } catch {
-      showToast("Google account linking is currently unavailable.", "error");
-      setIsLinkingGoogle(false);
-    }
-  };
-
   return (
     <MainLayout>
       <Card elevated>
@@ -206,17 +191,7 @@ export const Profile: React.FC = () => {
         </div>
       </Card>
 
-      {isCookieAuthEnabled() && (
-        <Card elevated className="mt-6">
-          <h2 className="text-2xl font-bold mb-2">Sign-in methods</h2>
-          <p className="text-gray-600 mb-4">
-            Link Google to this existing RecruiterReply account. If another Google account is already linked, this will replace it.
-          </p>
-          <Button type="button" variant="secondary" isLoading={isLinkingGoogle} onClick={handleLinkGoogle}>
-            Link or replace Google account
-          </Button>
-        </Card>
-      )}
+      {isCookieAuthEnabled() && <SignInMethods />}
 
       <Card elevated className="mt-6">
         <h2 className="text-2xl font-bold mb-4">Billing</h2>
