@@ -220,6 +220,36 @@ resource "aws_cloudfront_function" "noindex" {
   JS
 }
 
+# Production readiness #653: recruiterreply.com served no HSTS, nosniff,
+# framing or referrer headers. Applied to the public Production site only;
+# private Dev/Test responses keep their edge-function headers.
+resource "aws_cloudfront_response_headers_policy" "prod_security" {
+  count   = contains(keys(aws_s3_bucket.this), "prod") ? 1 : 0
+  name    = "recruiterreply-prod-security-headers"
+  comment = "Security headers for the public Production site"
+
+  security_headers_config {
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      # Subdomains are not forced to HTTPS here; api.* already redirects.
+      include_subdomains = false
+      preload            = false
+      override           = true
+    }
+    content_type_options {
+      override = true
+    }
+    frame_options {
+      frame_option = "DENY"
+      override     = true
+    }
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = true
+    }
+  }
+}
+
 resource "aws_cloudfront_distribution" "this" {
   for_each = aws_s3_bucket.this
 
@@ -343,7 +373,8 @@ resource "aws_cloudfront_distribution" "this" {
         include_body = false
       }
     }
-    cache_policy_id = local.cloudfront_config[each.key].use_forwarded_values ? null : "658327ea-f89d-4fab-a63d-7e88639e58f6"
+    cache_policy_id            = local.cloudfront_config[each.key].use_forwarded_values ? null : "658327ea-f89d-4fab-a63d-7e88639e58f6"
+    response_headers_policy_id = each.key == "prod" ? aws_cloudfront_response_headers_policy.prod_security[0].id : null
 
     dynamic "forwarded_values" {
       for_each = local.cloudfront_config[each.key].use_forwarded_values ? [1] : []
