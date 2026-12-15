@@ -15,8 +15,8 @@ on:
         default: email-plan
       email_environment:
         type: choice
-        description: Dev/Test can inspect shared apex DNS; only Production can apply
-        options: [dev, test, prod]
+        description: Dev can inspect shared apex DNS; only Production can apply
+        options: [dev, prod]
         default: dev
       source_run:
         type: string
@@ -123,7 +123,7 @@ jobs:
             echo '### Issue #400 — DNS-only plan'
             echo "Commit: $GITHUB_SHA; environment: $EMAIL_ENVIRONMENT"
             echo 'Allowed: create apex MX (10 mx1.improvmx.com, 20 mx2.improvmx.com); import/update apex TXT preserving Google verification and adding one SES/ImprovMX SPF record.'
-            echo 'No other resources or DNS changes are permitted. Dev/Test are read-only. Production apply requires a separate protected job approval.'
+            echo 'No other resources or DNS changes are permitted. Dev is read-only. Production apply requires a separate protected job approval.'
             echo 'Provider verification and final inbox receipt are separate acceptance gates.'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

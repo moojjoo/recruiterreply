@@ -111,9 +111,6 @@ Keep the existing Dev acceptance and reconciliation workflow for changes whose a
 - A new push invalidates high-risk authorization. Reissue `/execute-dev <issue>` only after reviewing the final SHA. Use `/revoke-execute-dev <issue>` on the PR to revoke an active authorization. Labels and PR-authored files cannot grant owner authorization.
 - A Copilot reviewer is optional and must not block a solo developer's CI-gated PR merge. A failed or pending check prevents merge.
 - PRs may include a `Post-merge validation` checklist for evidence that can only exist after deployment or a protected canary merge. Those items do not bypass pre-merge checks and reviews; reconciliation must keep the linked issue open until the post-merge checklist is complete.
-- `/execute test` and `/execute prod` require separate owner commands and promote the approved immutable SHA; never automatically promote them.
+- `/execute prod` requires a separate owner command and promotes the approved immutable SHA; never promote it automatically.
 - If required GitHub rules/settings cannot be verified through repository permissions, validate them in repository Settings before claiming enforcement.
 
-## Disabled delegated Dev authorization proposal (#704)
-
-The repository contains an inert, read-only contract for a possible distinct GitHub App delegated Dev identity. It is explicitly disabled, has no live App identifiers, cannot merge or dispatch workflows, and does not change the owner-only `/execute-dev` policy. See [the security design](security/guru-dev-delegation.md). Creating/installing an App, adding write capability, pinning live identifiers, or activating delegation requires a separate security review and explicit owner approval. Production remains owner-only.

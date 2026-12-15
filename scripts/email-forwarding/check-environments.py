@@ -23,7 +23,7 @@ def validate(environment, policies, require_review):
 
 
 def required_environments(selected, operation):
-    if selected not in ("dev", "test", "prod") or operation not in ("email-plan", "email-apply", "provider-check", "email-acceptance"):
+    if selected not in ("dev", "prod") or operation not in ("email-plan", "email-apply", "provider-check", "email-acceptance"):
         raise ValueError("unknown environment or operation")
     if operation in ("provider-check", "email-acceptance"):
         if selected != "prod":
