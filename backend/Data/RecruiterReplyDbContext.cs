@@ -26,6 +26,7 @@ public class RecruiterReplyDbContext : DbContext
     public DbSet<UsageRecordEntity> UsageRecords => Set<UsageRecordEntity>();
     public DbSet<CareerProfileEntity> CareerProfiles => Set<CareerProfileEntity>();
     public DbSet<CareerAgentProfileEntity> CareerAgentProfiles => Set<CareerAgentProfileEntity>();
+    public DbSet<SupportTicketEntity> SupportTickets => Set<SupportTicketEntity>();
     public DbSet<RecruiterThreadEntity> RecruiterThreads => Set<RecruiterThreadEntity>();
     public DbSet<RecruiterEmailEntity> RecruiterEmails => Set<RecruiterEmailEntity>();
 
@@ -338,6 +339,31 @@ public class RecruiterReplyDbContext : DbContext
             entity.HasIndex(e => e.UserId).IsUnique();
         });
 
+        modelBuilder.Entity<SupportTicketEntity>(entity =>
+        {
+            entity.ToTable("support_tickets");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.UserId).HasColumnName("user_id");
+            entity.Property(e => e.Message).HasColumnName("message").HasMaxLength(2000).IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(16).IsRequired();
+            entity.Property(e => e.Outcome).HasColumnName("outcome").HasMaxLength(16).IsRequired();
+            entity.Property(e => e.Reason).HasColumnName("reason").HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
+            entity.Property(e => e.ArticleId).HasColumnName("article_id").HasMaxLength(64);
+            entity.Property(e => e.Confidence).HasColumnName("confidence");
+            entity.Property(e => e.DraftText).HasColumnName("draft_text").IsRequired();
+            entity.Property(e => e.Sources).HasColumnName("sources").HasColumnType("jsonb").IsRequired();
+            entity.Property(e => e.KnowledgeVersion).HasColumnName("knowledge_version").HasMaxLength(64).IsRequired();
+            entity.Property(e => e.ReviewVerdict).HasColumnName("review_verdict").HasMaxLength(16);
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
+            entity.Property(e => e.ExpiresAt).HasColumnName("expires_at");
+            entity.HasIndex(e => new { e.UserId, e.Status });
+            entity.HasIndex(e => new { e.Status, e.CreatedAt });
+            entity.HasIndex(e => e.ExpiresAt);
+            entity.HasOne<UserEntity>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<CareerAgentProfileEntity>(entity =>
         {
             entity.ToTable("career_agent_profiles");

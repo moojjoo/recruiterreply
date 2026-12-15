@@ -23,6 +23,10 @@ export const defaultRoutes: MockRoutes = {
   'POST /analyze-recruiter-message': { body: fx.analysis },
   'POST /generate-reply': { body: fx.reply },
   'POST /compare-offers': { body: fx.comparison },
+  // Support intake (#656) is off by default in every environment.
+  'GET /support/tickets': { status: 404 },
+  'GET /support/review': { status: 404 },
+  'GET /support/review/metrics': { status: 404 },
 };
 
 /**

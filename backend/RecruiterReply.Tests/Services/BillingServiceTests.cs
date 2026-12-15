@@ -967,4 +967,41 @@ public class BillingServiceTests
         var sut = CreateSut(BuildConfig(new Dictionary<string, string?> { ["Stripe:SecretKey"] = key }));
         Assert.Equal(expected, sut.ConfiguredLivemode());
     }
+
+    // ----- Ledger enrichment: Stripe fees, tax and refund plans (#655) -----
+
+    private static Mock<IStripeClient> StripeListingInvoicePayments(StripeList<InvoicePayment> payments)
+    {
+        var client = new Mock<IStripeClient>();
+        client.Setup(c => c.RequestAsync<StripeList<InvoicePayment>>(
+                HttpMethod.Get, It.Is<string>(p => p.Contains("invoice_payments")), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(payments);
+        return client;
+    }
+
+    private async Task<Mock<RecruiterReply.Repositories.IStripeBillingLedger>> DeliverWithStripeAsync(string payload, IStripeClient client, bool recorded = true)
+    {
+        var ledger = new Mock<RecruiterReply.Repositories.IStripeBillingLedger>();
+        ledger.Setup(l => l.RecordAsync(It.IsAny<StripeBillingFact>(), It.IsAny<CancellationToken>())).ReturnsAsync(recorded);
+        var sut = new BillingService(_userRepository.Object, BuildConfig(), NullLogger<BillingService>.Instance, client, billingLedger: ledger.Object);
+        await sut.HandleWebhookAsync(payload, StripeSignatureHelper.BuildSignatureHeader(payload, WebhookSecret));
+        return ledger;
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_RefundIsLinkedToItsSubscription()
+    {
+        var client = StripeListingInvoicePayments(new StripeList<InvoicePayment>
+        {
+            Data = [new InvoicePayment { Invoice = new Invoice { Parent = new InvoiceParent { SubscriptionDetails = new InvoiceParentSubscriptionDetails { SubscriptionId = "sub_9" } } } }],
+        });
+        const string refund = """
+            { "id": "evt_refund_plan", "object": "event", "request": null, "api_version": "2025-04-30.basil", "type": "refund.created",
+              "data": { "object": { "id": "re_9", "object": "refund", "amount": 500, "currency": "usd", "status": "succeeded", "payment_intent": "pi_9" } } }
+            """;
+
+        var ledger = await DeliverWithStripeAsync(refund, client.Object);
+
+        ledger.Verify(l => l.RecordAsync(It.Is<StripeBillingFact>(f => f.ObjectId == "re_9" && f.SubscriptionId == "sub_9"), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

@@ -310,10 +310,66 @@ public class BillingService : IBillingService
         if (_billingLedger is null) return;
         var fact = StripeBillingFactMapper.FromEvent(stripeEvent, ResolveTierFromPriceId);
         if (fact is null) return;
+        fact = await EnrichFactAsync(fact, (stripeEvent.Data.Object as Refund)?.PaymentIntentId, cancellationToken);
         if (!await _billingLedger.RecordAsync(fact, cancellationToken))
         {
             _logger.LogInformation("Stripe billing fact already recorded for event type {EventType}", stripeEvent.Type);
+            await _billingLedger.EnrichAsync(fact.FactType, fact.ObjectId, fact.FeeMinor, fact.TaxMinor, fact.SubscriptionId, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Adds the Stripe processing fee to a paid invoice and the subscription to a refund. A lookup
+    /// failure leaves the value unknown, so reports warn instead of understating cost.
+    /// </summary>
+    private async Task<StripeBillingFact> EnrichFactAsync(StripeBillingFact fact, string? refundPaymentIntentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (fact.FactType == StripeBillingFactTypes.InvoicePaid && fact.FeeMinor is null)
+                return fact with { FeeMinor = await GetInvoiceFeeAsync(fact.ObjectId, cancellationToken) };
+            if (fact.FactType == StripeBillingFactTypes.Refund && fact.SubscriptionId is null && !string.IsNullOrWhiteSpace(refundPaymentIntentId))
+                return fact with { SubscriptionId = await GetSubscriptionForPaymentIntentAsync(refundPaymentIntentId, cancellationToken) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Stripe billing enrichment failed for {FactType}: {Reason}", fact.FactType, ex.GetType().Name);
+        }
+        return fact;
+    }
+
+    private async Task<long?> GetInvoiceFeeAsync(string invoiceId, CancellationToken cancellationToken)
+    {
+        var service = _stripeClient is null ? new InvoicePaymentService() : new InvoicePaymentService(_stripeClient);
+        var payments = await service.ListAsync(new InvoicePaymentListOptions
+        {
+            Invoice = invoiceId,
+            Status = "paid",
+            Expand = ["data.payment.payment_intent.latest_charge.balance_transaction", "data.payment.charge.balance_transaction"],
+        }, cancellationToken: cancellationToken);
+        if (payments?.Data is not { Count: > 0 }) return null;
+
+        long total = 0;
+        foreach (var payment in payments.Data)
+        {
+            var charge = payment.Payment?.Charge ?? payment.Payment?.PaymentIntent?.LatestCharge;
+            var fee = charge?.BalanceTransaction?.Fee;
+            if (fee is null) return null;
+            total += fee.Value;
+        }
+        return total;
+    }
+
+    private async Task<string?> GetSubscriptionForPaymentIntentAsync(string paymentIntentId, CancellationToken cancellationToken)
+    {
+        var service = _stripeClient is null ? new InvoicePaymentService() : new InvoicePaymentService(_stripeClient);
+        var payments = await service.ListAsync(new InvoicePaymentListOptions
+        {
+            Payment = new InvoicePaymentPaymentOptions { Type = "payment_intent", PaymentIntent = paymentIntentId },
+            Expand = ["data.invoice"],
+        }, cancellationToken: cancellationToken);
+        return payments?.Data?.Select(p => p.Invoice?.Parent?.SubscriptionDetails?.SubscriptionId)
+            .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
     }
 
     /// <summary>Stripe mode the configured secret key belongs to, or null when unknown.</summary>
@@ -358,10 +414,12 @@ public class BillingService : IBillingService
             if (!PaidInvoiceRules.IsEligible(invoice.Id, invoice.Status, invoice.AmountPaid, invoice.Currency, subscriptionId is not null))
                 continue;
             var paidAt = invoice.StatusTransitions?.PaidAt ?? invoice.Created;
-            var fact = new StripeBillingFact($"backfill:{invoice.Id}", "backfill.invoice", livemode,
+            var fact = await EnrichFactAsync(new StripeBillingFact($"backfill:{invoice.Id}", "backfill.invoice", livemode,
                 new DateTimeOffset(DateTime.SpecifyKind(paidAt, DateTimeKind.Utc)), StripeBillingFactTypes.InvoicePaid, invoice.Id,
-                SubscriptionId: subscriptionId, Currency: invoice.Currency.ToLowerInvariant(), AmountMinor: invoice.AmountPaid);
+                SubscriptionId: subscriptionId, Currency: invoice.Currency.ToLowerInvariant(), AmountMinor: invoice.AmountPaid,
+                TaxMinor: StripeBillingFactMapper.InvoiceTax(invoice)), null, cancellationToken);
             if (await _billingLedger.RecordAsync(fact, cancellationToken)) invoices++;
+            else await _billingLedger.EnrichAsync(fact.FactType, fact.ObjectId, fact.FeeMinor, fact.TaxMinor, fact.SubscriptionId, cancellationToken);
         }
 
         var refundService = _stripeClient is null ? new RefundService() : new RefundService(_stripeClient);
@@ -370,10 +428,11 @@ public class BillingService : IBillingService
         {
             if (refund.Amount <= 0 || string.IsNullOrWhiteSpace(refund.Currency) || refund.Status is "failed" or "canceled")
                 continue;
-            var fact = new StripeBillingFact($"backfill:{refund.Id}", "backfill.refund", livemode,
+            var fact = await EnrichFactAsync(new StripeBillingFact($"backfill:{refund.Id}", "backfill.refund", livemode,
                 new DateTimeOffset(DateTime.SpecifyKind(refund.Created, DateTimeKind.Utc)), StripeBillingFactTypes.Refund, refund.Id,
-                Currency: refund.Currency.ToLowerInvariant(), AmountMinor: refund.Amount);
+                Currency: refund.Currency.ToLowerInvariant(), AmountMinor: refund.Amount), refund.PaymentIntentId, cancellationToken);
             if (await _billingLedger.RecordAsync(fact, cancellationToken)) refunds++;
+            else await _billingLedger.EnrichAsync(fact.FactType, fact.ObjectId, fact.FeeMinor, fact.TaxMinor, fact.SubscriptionId, cancellationToken);
         }
 
         return new StripeBackfillResult(subscriptions, invoices, refunds);

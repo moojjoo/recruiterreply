@@ -9,6 +9,7 @@ import { Modal } from "../components/common/Modal";
 import { LoadingSpinner } from "../components/common/LoadingSpinner";
 import { gmailService } from "../services/api/gmailService";
 import { SignInMethods } from "../components/auth/SignInMethods";
+import { SupportLink } from "../components/common/SupportLink";
 import { isCookieAuthEnabled } from "../services/authMode";
 import { billingService } from "../services/api/billingService";
 import { GmailStatus, UsageStatus } from "../types/index";
@@ -414,6 +415,7 @@ export const Profile: React.FC = () => {
           </div>
         )}
       </Card>
+      <SupportLink className="mt-6 text-sm text-gray-700" />
     </MainLayout>
   );
 };

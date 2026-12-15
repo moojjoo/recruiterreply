@@ -122,18 +122,83 @@ function verify(env = process.env) {
   process.stdout.write(`Exact-release inputs verified: environment=${identity.environment}; deployed_sha=${identity.deployedSha}; backend_digest=${identity.backendDigest}; test_revision=${identity.testRevision}; acceptance_revision=${identity.acceptanceRevision}\n`);
 }
 
-function writeOutcome(status, env = process.env) {
+// Journeys every exact-release run must report as passed. The rest of the
+// suite is discovered from the Playwright report itself.
+const requiredJourneys = Object.freeze([
+  'verify CI identity before live QA',
+  'verify CI identity after live QA',
+]);
+
+function playwrightStatus(result) {
+  if (!result) return 'not-run';
+  if (result.status === 'passed') return 'passed';
+  if (result.status === 'skipped') return 'skipped';
+  return 'failed';
+}
+
+function collectSpecs(suite, titles, journeys) {
+  const path = suite.title ? [...titles, suite.title] : titles;
+  for (const spec of suite.specs ?? []) {
+    for (const run of spec.tests ?? []) {
+      const results = run.results ?? [];
+      journeys.push({
+        journey: [run.projectName, ...path, spec.title].filter(Boolean).join(' › '),
+        title: spec.title,
+        // The last attempt decides; a retry that passes is still a pass.
+        status: playwrightStatus(results[results.length - 1]),
+        attempts: results.length,
+      });
+    }
+  }
+  for (const child of suite.suites ?? []) collectSpecs(child, path, journeys);
+}
+
+// Reduce a Playwright JSON report to sanitized journey outcomes. Only titles
+// and statuses are kept: no error text, URLs, or attachments.
+function summarizeJourneys(report) {
+  const journeys = [];
+  for (const suite of report?.suites ?? []) collectSpecs(suite, [], journeys);
+  for (const title of requiredJourneys) {
+    if (!journeys.some(journey => journey.title === title)) {
+      journeys.push({journey: title, title, status: 'not-run', attempts: 0});
+    }
+  }
+  return journeys.map(({journey, status, attempts}) => ({journey, status, attempts}));
+}
+
+// Skipped or missing work never satisfies acceptance.
+function overallStatus(journeys, runnerSucceeded) {
+  if (journeys.some(journey => journey.status === 'failed')) return 'failed';
+  if (!runnerSucceeded) return 'failed';
+  if (journeys.length === 0) return 'blocked';
+  if (journeys.some(journey => journey.status !== 'passed')) return 'blocked';
+  return 'passed';
+}
+
+function writeOutcome(status, env = process.env, journeys) {
   assert.ok(outcomes.has(status), 'Unsupported acceptance outcome');
-  const document = {schema_version: 1, ...releaseIdentity(env), status};
+  const document = {schema_version: 2, ...releaseIdentity(env), status};
+  if (journeys) document.journeys = journeys;
   writeFileSync(outcomePath(), `${JSON.stringify(document, null, 2)}\n`, {mode: 0o600});
   return document;
 }
 
-function record(status, env = process.env) {
+function record(status, env = process.env, journeys) {
   assert.ok(outcomes.has(status) && status !== 'not-run', 'Recorded outcome must be terminal');
   const existing = JSON.parse(readFileSync(outcomePath(), 'utf8'));
   assert.equal(existing.status, 'not-run', 'Acceptance outcome is already terminal');
-  writeOutcome(status, env);
+  return writeOutcome(status, env, journeys);
+}
+
+function recordReport(reportPath, runnerExitCode, env = process.env) {
+  let report;
+  try {
+    report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  } catch {
+    return record('blocked', env, summarizeJourneys(undefined));
+  }
+  const journeys = summarizeJourneys(report);
+  return record(overallStatus(journeys, Number(runnerExitCode) === 0), env, journeys);
 }
 
 if (require.main === module) {
@@ -157,7 +222,18 @@ if (require.main === module) {
   }
   else if (command === 'initialize') writeOutcome('not-run');
   else if (command === 'record') record(value);
-  else throw new Error('Usage: exact-release-acceptance.cjs verify|verify-trust|assess-build-run|initialize|record');
+  else if (command === 'record-report') {
+    const document = recordReport(value, process.argv[4]);
+    for (const journey of document.journeys) {
+      process.stdout.write(`journey ${journey.status}: ${journey.journey}\n`);
+    }
+    process.stdout.write(`acceptance ${document.status}\n`);
+    if (document.status !== 'passed') process.exitCode = 1;
+  }
+  else throw new Error('Usage: exact-release-acceptance.cjs verify|verify-trust|assess-build-run|initialize|record|record-report');
 }
 
-module.exports = {outcomes, releaseIdentity, assessBuildRun, verifyTrustedContext, writeOutcome, record};
+module.exports = {
+  outcomes, requiredJourneys, releaseIdentity, assessBuildRun, verifyTrustedContext, writeOutcome, record,
+  summarizeJourneys, overallStatus, recordReport,
+};

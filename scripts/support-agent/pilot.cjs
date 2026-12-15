@@ -1,6 +1,6 @@
 'use strict';
 
-const knowledge = require('../../docs/support-agent/knowledge.v1.json');
+const knowledge = require('../../backend/Resources/support-knowledge.v1.json');
 const evaluation = require('../../docs/support-agent/evaluation.v1.json');
 const holdout = require('../../docs/support-agent/holdout.v1.json');
 const validCaseIds = new Set([...evaluation.cases, ...holdout.cases].map(item => item.id));

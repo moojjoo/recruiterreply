@@ -101,4 +101,8 @@ test('the live Google check reports only sanitized phase outcomes', () => {
   ]);
   expect(JSON.stringify(summary)).not.toContain('secret');
   expect(summarizeRun({ releaseSha: 'not-a-sha', startedAt: '', expected: [], phases: [] }).releaseSha).toBe('invalid');
+  // #712 linking run labels itself separately.
+  expect(summarizeRun({ check: 'dev-email-google-live-link', releaseSha: 'a'.repeat(40), startedAt: '',
+    expected: ['email-sign-in'], phases: [{ name: 'email-sign-in', outcome: 'pass' }] }))
+    .toMatchObject({ check: 'dev-email-google-live-link', outcome: 'pass' });
 });

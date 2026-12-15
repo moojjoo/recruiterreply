@@ -1,11 +1,44 @@
-# Support Agent: offline draft-only pilot (#656)
+# Support Agent: draft-only support with human review (#656)
 
 ## Status and limits
 
-This is an isolated synthetic pilot, **not a deployed support agent**. It has no
-network calls, LLM integration, account access, customer data, persistent ticket
-store, or ability to send messages or execute actions. It changes no application
-route, workflow, authentication, billing, infrastructure, or database.
+Two pieces share one versioned knowledge snapshot,
+`backend/Resources/support-knowledge.v1.json` (embedded in the API build):
+
+- **Offline pilot** (`scripts/support-agent`): synthetic-only evaluation harness.
+- **Support intake** (API + web): signed-in customers send a request at `/support`.
+  The backend stores it, runs the same draft-only agent (`SupportDraftAgent`, a C#
+  port kept in step by tests over the same evaluation files), and queues the
+  request for a reviewer at `/owner/support`. The customer only sees an
+  acknowledgement and their own request history, **never the draft**. Nothing is
+  sent automatically: the reviewer replies from their own email, then records a
+  verdict and resolves the request. No refunds, billing changes, account changes
+  or deletion are possible from these routes.
+
+Neither uses an LLM, network provider, or credentials.
+
+### Turning support intake on
+
+Off by default in every environment. Configuration section `SupportAgent`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SupportAgent__Enabled` | `false` | When false every `/api/support/*` route answers 404 and the web pages show Not Found. |
+| `SupportAgent__ReviewerUserIds` | empty | Comma-separated user IDs allowed to use the review queue; everyone else gets 404. |
+| `SupportAgent__RetentionDays` | `90` | Requests are deleted after this many days (1 to 365) and with the user's account. |
+| `SupportAgent__MaxOpenTicketsPerUser` | `5` | Further requests answer 429 until one is resolved. |
+
+Creating requests is also rate limited per IP (10 an hour). A "Contact support"
+link appears on the profile page only where the feature is on. `/support` and
+`/owner/support` have no edge deep-link entry yet, so reach them through the app.
+Expired requests are purged when a request is created or the review queue loads.
+
+### Data handled
+
+`support_tickets` stores the user ID, the customer's message (up to 2,000
+characters), the agent's routing result and draft, the reviewer's verdict and
+timestamps. The review queue shows the customer's account email so the reviewer
+can reply. Customers are told not to include passwords or payment details.
 
 The versioned knowledge snapshot summarizes the cited repository Terms/Privacy
 sections as of main commit `2caad26`. These sources contain known product-policy
@@ -87,9 +120,12 @@ nothing. Human correctness review remains separate from automated route checks.
    semantic/model retrieval separately.
 3. Define a tenant-scoped authenticated integration, retention/deletion contract,
    access controls and redaction review before handling any customer data.
-4. Add feedback persistence and a human-owned ticket handoff with explicit consent
-   and no automatic refunds, deletion, account changes, or external sends.
-5. Measure real provider latency/cost and approved satisfaction proxies.
+4. ~~Add feedback persistence and a human-owned ticket handoff~~ Done behind
+   `SupportAgent:Enabled`. Owner must still approve turning it on, the reviewer
+   list and the retention period, and confirm the privacy policy covers support
+   requests.
+5. Measure real escalation rate, reviewed draft accuracy and time to resolve
+   (reported by `/api/support/review/metrics`) and an approved satisfaction proxy.
 6. Obtain owner approval for any transition beyond draft-only mode. Keep Production
    deployment separately authorized.
 

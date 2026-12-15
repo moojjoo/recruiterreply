@@ -35,6 +35,8 @@ export interface CurrencyEconomics {
   aiCostMinor: number | null;
   contributionMinor: number | null;
   cashLessRefundsAndAiCostMinor: number | null;
+  stripeFeesMinor: number | null;
+  taxMinor: number | null;
 }
 
 export interface PlanEconomics {
@@ -44,6 +46,9 @@ export interface PlanEconomics {
   cashCollectedMinorByCurrency: Record<string, number>;
   aiCostMinor: number | null;
   usdCashLessAiCostMinor: number | null;
+  usdRefundsMinor: number | null;
+  usdStripeFeesMinor: number | null;
+  usdContributionMinor: number | null;
 }
 
 export interface SubscriptionEconomicsReport {

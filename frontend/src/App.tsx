@@ -34,6 +34,8 @@ const GoogleCallback = lazy(() => import("./pages/GoogleCallback").then((module)
 const Opportunities = lazy(() => import("./pages/Opportunities").then((module) => ({ default: module.Opportunities })));
 const CareerProfile = lazy(() => import("./pages/CareerProfile").then((module) => ({ default: module.CareerProfile })));
 const OwnerRevenue = lazy(() => import("./pages/OwnerRevenue").then((module) => ({ default: module.OwnerRevenue })));
+const OwnerSupport = lazy(() => import("./pages/OwnerSupport").then((module) => ({ default: module.OwnerSupport })));
+const Support = lazy(() => import("./pages/Support").then((module) => ({ default: module.Support })));
 const RecruiterInbox = lazy(() => import("./pages/RecruiterInbox").then((module) => ({ default: module.RecruiterInbox })));
 
 // This fixture-only surface is compiled out of deployed builds.
@@ -75,6 +77,22 @@ function App({ server = false, initialPath = "/" }: { server?: boolean; initialP
                   element={
                     <ProtectedRoute>
                       <OwnerRevenue />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/owner/support"
+                  element={
+                    <ProtectedRoute>
+                      <OwnerSupport />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/support"
+                  element={
+                    <ProtectedRoute>
+                      <Support />
                     </ProtectedRoute>
                   }
                 />

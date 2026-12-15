@@ -1,4 +1,6 @@
 """Static regression tests for the shared-EC2 deployment safety contract."""
+import os
+import tempfile
 import pathlib
 import re
 import shutil
@@ -21,6 +23,45 @@ class SharedEc2SafetyTests(unittest.TestCase):
             self.assertIn(f'127.0.0.1:{port}:5000', COMPOSE)
             self.assertIn(f"Database=recruiterreply_{environment}", COMPOSE)
             self.assertIn(f"awslogs-stream: backend-{environment}", COMPOSE)
+
+    def test_dev_deploy_leaves_shared_postgres_out_of_compose_graph(self):
+        dev = COMPOSE.split("\n  backend-dev:\n", 1)[1].split("\n  backend-test:", 1)[0]
+        self.assertNotIn("depends_on:", dev)
+        self.assertIn("backend-dev) compose_options=--no-deps", HELPER)
+        self.assertIn("up -d ${compose_options} ${TARGET_SERVICE}", HELPER)
+        starts = [line for line in HELPER.splitlines() if "up -d postgres" in line]
+        self.assertEqual(len(starts), 1)
+        self.assertIn("if [ '${TARGET_SERVICE}' != backend-dev ]; then", starts[0])
+
+    def test_dev_requires_existing_healthy_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".env").write_text("BACKEND_IMAGE_DEV=fixture\n")
+            sudo = root / "sudo"
+            sudo.write_text("""#!/bin/bash
+case "$*" in
+  "docker info") exit 0 ;;
+  "docker compose "*" config --services") printf '%s\\n' backend-dev postgres ;;
+  "docker inspect --type container --format {{.State.Status}}:{{.State.Health.Status}} recruiterreply-postgres")
+    [[ "$HEALTH" != missing ]] || exit 1
+    echo "$HEALTH" ;;
+  *) exit 2 ;;
+esac
+""")
+            sudo.chmod(0o700)
+            for status in ("running:healthy", "paused:healthy", "running:starting", "running:unhealthy", "missing"):
+                with self.subTest(status=status):
+                    result = subprocess.run(
+                        ["bash", ROOT / "scripts/recruiterreply-host-preflight.sh", "dev",
+                         root, ROOT / "infra/aws/docker-compose.multi-env.yml"],
+                        env=dict(os.environ, PATH=f"{directory}:/usr/bin:/bin", HEALTH=status,
+                                 MAX_LOAD_PER_CPU="10000", MAX_DISK_USED_PERCENT="101",
+                                 MIN_AVAILABLE_MEMORY_MB="0"),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0 if status == "running:healthy" else 1, result.stderr)
+                    if status != "running:healthy":
+                        self.assertIn("shared database", result.stderr)
 
     def test_dev_only_log_cache_keeps_cloudwatch_and_local_troubleshooting(self):
         _, separator, services = COMPOSE.partition("\n  backend-dev:\n")

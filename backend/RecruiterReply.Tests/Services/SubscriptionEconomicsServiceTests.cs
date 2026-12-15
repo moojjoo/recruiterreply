@@ -168,6 +168,49 @@ public class SubscriptionEconomicsServiceTests
         Assert.Null(Assert.Single(current.Plans!, p => p.Plan == PlanTiers.Professional).AiCostMinor);
         Assert.Contains("AI_COST_DATA_INCOMPLETE:USD", current.Warnings);
     }
+
+    [Fact]
+    public async Task ContributionSubtractsTaxRefundsFeesAndAiCostByPlan()
+    {
+        var nov = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        var ledger = new List<StripeBillingFact>
+        {
+            State("backfill:sub_1:1", "sub_1", "active", nov.AddDays(-40), 2400),
+            Money("evt_paid", StripeBillingFactTypes.InvoicePaid, "in_1", nov.AddDays(9), 2400) with { FeeMinor = 100, TaxMinor = 150 },
+            Money("evt_refund", StripeBillingFactTypes.Refund, "re_1", nov.AddDays(10), 500, sub: "sub_1"),
+        };
+        var costs = new List<AiMonthlyPlanCost> { new(nov, PlanTiers.Professional, 412_345, 900) };
+
+        var prior = (await Sut(ledger, aiCosts: costs, aiCoverageStart: nov.AddMonths(-2)).GetDashboardAsync(false, 2)).Prior;
+
+        var usd = Assert.Single(prior.Currencies);
+        Assert.Equal(100, usd.StripeFeesMinor);
+        Assert.Equal(150, usd.TaxMinor);
+        Assert.Equal(2400 - 150 - 500 - 100 - 41, usd.ContributionMinor);
+        Assert.DoesNotContain("CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:USD", prior.Warnings);
+        var pro = Assert.Single(prior.Plans!);
+        Assert.Equal(500, pro.UsdRefundsMinor);
+        Assert.Equal(100, pro.UsdStripeFeesMinor);
+        Assert.Equal(2400 - 150 - 500 - 100 - 41, pro.UsdContributionMinor);
+    }
+
+    [Fact]
+    public async Task MissingStripeFeeKeepsContributionUnknown()
+    {
+        var nov = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        var ledger = new List<StripeBillingFact>
+        {
+            State("backfill:sub_1:1", "sub_1", "active", nov.AddDays(-40), 2400),
+            Money("evt_paid", StripeBillingFactTypes.InvoicePaid, "in_1", nov.AddDays(9), 2400) with { TaxMinor = 0 },
+        };
+
+        var prior = (await Sut(ledger, aiCosts: [], aiCoverageStart: nov.AddMonths(-2)).GetDashboardAsync(false, 2)).Prior;
+
+        Assert.Null(Assert.Single(prior.Currencies).ContributionMinor);
+        Assert.Contains("STRIPE_FEE_DATA_INCOMPLETE:USD", prior.Warnings);
+        Assert.Contains("CONTRIBUTION_MARGIN_DATA_UNAVAILABLE:USD", prior.Warnings);
+        Assert.Null(Assert.Single(prior.Plans!).UsdContributionMinor);
+    }
 }
 
 internal sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

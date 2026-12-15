@@ -58,3 +58,25 @@ test('runbooks and notes for sensitive areas stay high risk', () => {
 test('ordinary docs remain low risk', () => {
   assert.equal(classifyRisk(['docs/ROADMAP.md','docs/PRODUCT_VISION.md','docs/FRONTEND_ARCHITECTURE.md','docs/features/400-email-forwarding-implementation.md']), 'low');
 });
+test('ordinary Markdown outside docs/ is low risk (#807)', () => {
+  assert.equal(classifyRisk(['frontend/README.md','backend/README.md','journal/2026-06-26.md','IMPROVEMENTS_GUIDE.md']), 'low');
+  assert.equal(classifyRisk([{filename:'docs/ROADMAP_2027.md',previous_filename:'docs/ROADMAP.md',status:'renamed'}]), 'low');
+});
+test('agent, policy, release and unknown docs stay high risk (#807)', () => {
+  for (const path of ['.agents/skills/promote-build/SKILL.md','.claude/agents/code-reviewer.md','.factory/notes.md',
+    '.github/copilot-instructions.md','.github/prompts/execute.prompt.md','docs/support-agent/README.md','CLAUDE.md',
+    'docs/security/pr-auto-merge-policy.md','docs/DEPENDABOT_AUTOMERGE.md','docs/IDENTITY_LINKING.md','docs/CONSENT_AUDIT.md',
+    'infra/aws/terraform/README.md','backend/Billing/README.md','docs/release-notes.md','CODE_OF_CONDUCT.md','LICENSE.md',
+    'docs/guide.mdx','docs/image.png','../README.md']) {
+    assert.equal(classifyRisk(['README.md', path]), 'high', path);
+  }
+  assert.equal(classifyRisk(['README.md', {filename:'README.md', status:'removed'}]), 'high');
+  assert.equal(classifyRisk([{filename:'docs/notes.md',previous_filename:'AGENTS.md',status:'renamed'}]), 'high');
+});
+test('low-risk docs keep draft, issue-link and current-SHA check gates (#807)', () => {
+  const input = {pr, checks, changedFiles:['frontend/README.md']};
+  assert.equal(validateReadiness(input).eligible, true);
+  assert.equal(validateReadiness({...input, pr:{...pr,draft:true}}).eligible, false);
+  assert.equal(validateReadiness({...input, linkedIssuePresent:false}).eligible, false);
+  assert.equal(validateReadiness({...input, checks:checks.filter(c => c.name !== 'codeql required gate')}).eligible, false);
+});

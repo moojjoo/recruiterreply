@@ -44,8 +44,9 @@ function world() {
     run_url: `https://github.com/${REPOSITORY}/actions/runs/1`});
   w.addRun(2, ACCEPTANCE, 4);
   w.addDeployment(102, 2, 'test', 8);
-  w.addArtifact(21, 2, acceptanceArtifact, {schema_version: 1, status: 'passed', environment: 'dev',
-    deployedSha: sha, testRevision: sha, backendDigest: digest, acceptanceRevision: sha});
+  w.addArtifact(21, 2, acceptanceArtifact, {schema_version: 2, status: 'passed', environment: 'dev',
+    deployedSha: sha, testRevision: sha, backendDigest: digest, acceptanceRevision: sha,
+    journeys: [{journey: 'dev-auth-setup › auth.setup.ts › verify CI identity before live QA', status: 'passed', attempts: 1}, {journey: 'dev-identity-after › identity-after.check.ts › verify CI identity after live QA', status: 'passed', attempts: 1}]});
   return w;
 }
 

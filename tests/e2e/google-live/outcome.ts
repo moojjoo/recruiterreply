@@ -13,8 +13,10 @@ export interface Phase {
   detail?: string;
 }
 
+export type LiveCheck = 'dev-google-live-sign-in' | 'dev-email-google-live-link';
+
 export interface RunSummary {
-  check: 'dev-google-live-sign-in';
+  check: LiveCheck;
   environment: 'dev';
   releaseSha: string;
   startedAt: string;
@@ -44,6 +46,7 @@ export function classifyLocation(url: URL, appOrigin: string): string {
  * not-run, and a run passes only when every expected phase passed live.
  */
 export function summarizeRun(input: {
+  check?: LiveCheck;
   releaseSha: string;
   startedAt: string;
   phases: Phase[];
@@ -58,7 +61,7 @@ export function summarizeRun(input: {
       : { name, outcome: phase.outcome };
   });
   return {
-    check: 'dev-google-live-sign-in',
+    check: input.check ?? 'dev-google-live-sign-in',
     environment: 'dev',
     releaseSha: /^[0-9a-f]{40}$/.test(input.releaseSha) ? input.releaseSha : 'invalid',
     startedAt: input.startedAt,

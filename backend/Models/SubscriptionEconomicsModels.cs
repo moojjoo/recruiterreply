@@ -5,7 +5,8 @@ public enum SubscriptionEconomicsFactType { ContractStarted, ContractEnded, Invo
 public sealed record SubscriptionEconomicsFact(
     string EventId, string ObjectId, string SubscriptionId, SubscriptionEconomicsFactType Type,
     DateTimeOffset OccurredAt, string Environment, string Plan, string Currency,
-    long? AmountMinor = null, long? ContractedMonthlyAmountMinor = null);
+    long? AmountMinor = null, long? ContractedMonthlyAmountMinor = null,
+    long? FeeMinor = null, long? TaxMinor = null);
 
 /// <param name="CompleteSources">
 /// Fact types whose source is complete for the period. An empty sum of a complete source is a true zero;
@@ -16,18 +17,25 @@ public sealed record SubscriptionEconomicsPeriod(
     IReadOnlySet<SubscriptionEconomicsFactType>? CompleteSources = null);
 
 /// <summary>
-/// Per-plan view. AI cost is USD and null when unknown. UsdCashLessAiCostMinor is USD cash collected less
-/// AI cost: a gross figure before refunds, Stripe fees and other costs, not contribution margin.
+/// Per-plan view; money fields other than CashCollectedMinorByCurrency are USD and null when unknown.
+/// UsdCashLessAiCostMinor is cash less AI cost only. UsdContributionMinor is the cash-basis contribution:
+/// cash less included tax, refunds, Stripe fees and AI cost.
 /// </summary>
 public sealed record PlanEconomics(
     string Plan, int PaidActive, long? ContractedMrrMinor,
     IReadOnlyDictionary<string, long> CashCollectedMinorByCurrency, long? AiCostMinor,
-    long? UsdCashLessAiCostMinor = null);
+    long? UsdCashLessAiCostMinor = null,
+    long? UsdRefundsMinor = null, long? UsdStripeFeesMinor = null, long? UsdContributionMinor = null);
 
+/// <param name="ContributionMinor">
+/// Cash-basis contribution: cash collected less included tax, refunds, Stripe processing fees and AI
+/// cost. Annual prepayments count when collected, not over the year. Null when any input is unknown.
+/// </param>
 public sealed record CurrencyEconomics(
     string Currency, long? CashCollectedMinor, long? RefundsMinor,
     long? AiCostMinor, long? ContributionMinor,
-    long? CashLessRefundsAndAiCostMinor = null);
+    long? CashLessRefundsAndAiCostMinor = null,
+    long? StripeFeesMinor = null, long? TaxMinor = null);
 
 public sealed record SubscriptionEconomicsReport(
     DateTimeOffset PeriodStartUtc,

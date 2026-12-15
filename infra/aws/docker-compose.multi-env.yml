@@ -24,9 +24,9 @@ services:
     image: ${BACKEND_IMAGE_DEV:-178522450316.dkr.ecr.us-east-1.amazonaws.com/recruiterreply-backend:dev-latest}
     container_name: recruiterreply-backend-dev
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
+    # Dev deploys use a fresh checkout each time. Reconciling postgres here
+    # would change its init bind mount and restart the shared database.
+    # The host preflight requires an already healthy database.
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Logging__LogLevel__Default: Information

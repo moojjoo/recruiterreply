@@ -8,6 +8,9 @@ using RecruiterReply.Models;
 using RecruiterReply.Repositories;
 using RecruiterReply.Services;
 using RecruiterReply.Tests.Testing;
+using Moq;
+using Stripe;
+using BillingService = RecruiterReply.Services.BillingService;
 
 namespace RecruiterReply.Tests.Integration;
 
@@ -124,7 +127,54 @@ public sealed class StripeBillingLedgerPostgresTests
         }
     }
 
-    private static async Task DeliverAsync(DbContextOptions<RecruiterReplyDbContext> options, string payload)
+    [Fact]
+    public async Task PaidInvoiceStoresTaxAndFillsStripeFeeOnRedelivery()
+    {
+        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+
+        var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>().UseNpgsql(connection).Options;
+        var s = Guid.NewGuid().ToString("N");
+        await using var db = new RecruiterReplyDbContext(options);
+        await db.Database.MigrateAsync();
+        var failing = new Mock<IStripeClient>();
+        failing.Setup(c => c.RequestAsync<StripeList<InvoicePayment>>(
+                It.IsAny<HttpMethod>(), It.IsAny<string>(), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StripeException("rate limited"));
+        var working = new Mock<IStripeClient>();
+        working.Setup(c => c.RequestAsync<StripeList<InvoicePayment>>(
+                HttpMethod.Get, It.Is<string>(p => p.Contains("invoice_payments")), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StripeList<InvoicePayment>
+            {
+                Data = [new InvoicePayment { Payment = new InvoicePaymentPayment { Charge = new Charge { BalanceTransaction = new BalanceTransaction { Fee = 100 } } } }],
+            });
+        var t0 = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
+        var taxed = InvoicePaid($"evt_{s}_a", s, t0).Replace("\"currency\": \"usd\",", "\"currency\": \"usd\", \"total_taxes\": [{ \"amount\": 150 }],");
+
+        try
+        {
+            await DeliverAsync(options, taxed, failing.Object);
+            var first = Assert.Single(await RowsAsync(db, s));
+            Assert.Null(first.FeeMinor);
+            Assert.Equal(150, first.TaxMinor);
+
+            await DeliverAsync(options, taxed.Replace($"evt_{s}_a", $"evt_{s}_b"), working.Object);
+            var enriched = Assert.Single(await RowsAsync(db, s));
+            Assert.Equal(100, enriched.FeeMinor);
+            Assert.Equal(150, enriched.TaxMinor);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlAsync($"DELETE FROM stripe_billing_events WHERE object_id LIKE {"%" + s}");
+            await db.Database.ExecuteSqlAsync($"DELETE FROM stripe_paid_invoices WHERE stripe_invoice_id = {"in_" + s}");
+        }
+    }
+
+    private static async Task<List<StripeBillingFact>> RowsAsync(RecruiterReplyDbContext db, string s) =>
+        (await new StripeBillingLedger(db).ListAsync(false, DateTimeOffset.UtcNow.AddMinutes(1)))
+            .Where(f => f.ObjectId == "in_" + s).ToList();
+
+    private static async Task DeliverAsync(DbContextOptions<RecruiterReplyDbContext> options, string payload, IStripeClient? stripeClient = null)
     {
         await using var db = new RecruiterReplyDbContext(options);
         var configuration = new ConfigurationBuilder()
@@ -134,7 +184,7 @@ public sealed class StripeBillingLedgerPostgresTests
                 ["Stripe:PriceId:Professional"] = "price_pro_month",
             }).Build();
         var sut = new BillingService(new UserRepository(db), configuration, NullLogger<BillingService>.Instance,
-            dbContext: db, billingLedger: new StripeBillingLedger(db));
+            stripeClient, dbContext: db, billingLedger: new StripeBillingLedger(db));
         await sut.HandleWebhookAsync(payload, StripeSignatureHelper.BuildSignatureHeader(payload, WebhookSecret));
     }
 

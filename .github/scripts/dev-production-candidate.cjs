@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {assessBuildRun} = require('./exact-release-acceptance.cjs');
+const {assessBuildRun, requiredJourneys} = require('./exact-release-acceptance.cjs');
 const shaPattern = /^[a-f0-9]{40}$/;
 
 // collect-dev-production-candidate.cjs resolves the latest Dev deployment and
@@ -42,8 +42,17 @@ function verifyCandidate({expectedSha, repoId, deployment, status, manifest, bui
   assert.equal(artifact.workflow_run.head_repository_id, repoId, 'Acceptance artifact repository mismatch');
   assert.equal(artifact.workflow_run.head_branch, 'main', 'Acceptance artifact not on main');
   assert.equal(artifact.workflow_run.head_sha, run.head_sha, 'Acceptance artifact revision mismatch');
-  assert.equal(outcome?.schema_version, 1, 'Unsupported acceptance schema');
+  assert.equal(outcome?.schema_version, 2, 'Unsupported acceptance schema');
   assert.equal(outcome.status, 'passed', 'Acceptance outcome did not pass');
+  // Skipped or missing journeys can never satisfy promotion eligibility.
+  assert.ok(Array.isArray(outcome.journeys) && outcome.journeys.length > 0, 'Acceptance has no journey outcomes');
+  for (const journey of outcome.journeys) {
+    assert.equal(journey?.status, 'passed', 'Acceptance journey did not pass');
+  }
+  for (const title of requiredJourneys) {
+    assert.ok(outcome.journeys.some(journey => String(journey.journey).endsWith(title)),
+      'Required acceptance journey missing');
+  }
   assert.equal(outcome.environment, 'dev', 'Outcome is not Dev');
   assert.equal(outcome.deployedSha, expectedSha, 'Accepted release SHA mismatch');
   assert.equal(outcome.testRevision, expectedSha, 'Tested revision mismatch');
