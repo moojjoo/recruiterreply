@@ -16,9 +16,11 @@ public class OpenAIService : IOpenAIService
     internal const string DefaultModel = "gpt-4.1-mini";
     private const int MaxExtractionBodyChars = 8000;
     private readonly string _model;
+    private readonly IAiUsageRecorder? _usageRecorder;
 
-    public OpenAIService(string apiKey, ILogger<OpenAIService> logger, HttpMessageHandler? handler = null, string? model = null)
+    public OpenAIService(string apiKey, ILogger<OpenAIService> logger, HttpMessageHandler? handler = null, string? model = null, IAiUsageRecorder? usageRecorder = null)
     {
+        _usageRecorder = usageRecorder;
         _model = string.IsNullOrWhiteSpace(model) ? DefaultModel : model;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new ArgumentException("OpenAI API key cannot be empty", nameof(apiKey));
@@ -195,7 +197,8 @@ Subject: {context.Subject}
         }) ?? throw new InvalidOperationException("OpenAI returned empty recruiter facts.");
     }
 
-    private async Task<string> CallOpenAIAsync(string prompt, double temperature = 0.7, CancellationToken cancellationToken = default)
+    private async Task<string> CallOpenAIAsync(string prompt, double temperature = 0.7, CancellationToken cancellationToken = default,
+        [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         if (!_isConfigured)
         {
@@ -252,6 +255,13 @@ Subject: {context.Subject}
         
         var content = await response.Content.ReadAsStringAsync();
         var result = JsonSerializer.Deserialize<OpenAIChatResponse>(content);
+
+        // Billed tokens are recorded even when the reply turns out unusable below.
+        if (_usageRecorder is not null && result?.Usage is { } usage)
+        {
+            var feature = caller.EndsWith("Async", StringComparison.Ordinal) ? caller[..^5] : caller;
+            await _usageRecorder.RecordAsync(_model, feature, usage.PromptTokens, usage.CompletionTokens, cancellationToken);
+        }
 
         if (result?.Choices is null || result.Choices.Length == 0 || string.IsNullOrWhiteSpace(result.Choices[0].Message.Content))
         {
@@ -412,6 +422,18 @@ Consider: salary, benefits, work arrangement, commute, quality of life.";
     {
         [JsonPropertyName("choices")]
         public OpenAIChoice[] Choices { get; set; } = Array.Empty<OpenAIChoice>();
+
+        [JsonPropertyName("usage")]
+        public OpenAIUsage? Usage { get; set; }
+    }
+
+    private sealed class OpenAIUsage
+    {
+        [JsonPropertyName("prompt_tokens")]
+        public int PromptTokens { get; set; }
+
+        [JsonPropertyName("completion_tokens")]
+        public int CompletionTokens { get; set; }
     }
 
     private class OpenAIChoice

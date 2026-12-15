@@ -144,6 +144,16 @@ jobs:
       - name: Test backend
         run: dotnet test backend/RecruiterReply.slnx --configuration Release
 
+      # Production promotion generates this script; fail here first (#868).
+      - name: Generate idempotent migration script
+        working-directory: backend
+        env:
+          ConnectionStrings__DefaultConnection: Host=localhost;Database=recruiterreply
+        run: |
+          dotnet tool restore
+          dotnet ef migrations script --idempotent -o "$RUNNER_TEMP/migrate.sql"
+          test -s "$RUNNER_TEMP/migrate.sql"
+
   build:
     needs: verify
     if: >-

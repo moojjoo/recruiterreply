@@ -12,4 +12,9 @@ public interface IBillingService
     /// <summary>Returns true for exactly one caller per verified cancellation, so it is counted once.</summary>
     Task<bool> ClaimCancellationEventAsync(Guid userId, Guid eventId, CancellationToken cancellationToken = default);
     Task HandleWebhookAsync(string json, string stripeSignatureHeader, CancellationToken cancellationToken = default);
+    /// <summary>Stripe mode of the configured secret key: true live, false test, null unknown.</summary>
+    bool? ConfiguredLivemode();
+    Task<StripeBackfillResult> BackfillBillingLedgerAsync(CancellationToken cancellationToken = default);
 }
+
+public sealed record StripeBackfillResult(int SubscriptionStates, int PaidInvoices, int Refunds);

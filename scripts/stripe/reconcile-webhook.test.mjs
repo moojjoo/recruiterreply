@@ -13,9 +13,12 @@ test('uses the API host for each sandbox', () => {
 test('pins the exact backend event contract', () => {
   assert.deepEqual(REQUIRED_EVENTS, [
     'checkout.session.completed',
+    'customer.subscription.created',
     'customer.subscription.deleted',
     'customer.subscription.updated',
     'invoice.paid',
+    'invoice.payment_failed',
+    'refund.created',
   ]);
   assert.deepEqual(buildUpdateBody(ENVIRONMENTS.dev.url).getAll('enabled_events[]'), REQUIRED_EVENTS);
 });

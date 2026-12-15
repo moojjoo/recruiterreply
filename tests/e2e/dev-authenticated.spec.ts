@@ -32,6 +32,22 @@ test.describe('deployed Dev authenticated smoke', () => {
     expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(401);
   });
 
+  // Proves the deployed sign-in configuration only. A person runs the live Google check:
+  // see docs/GOOGLE_COGNITO_LOGIN.md.
+  test('Google and email sign-in start in Cognito and the legacy Google routes are retired', async ({ gateOnlyPage: page }) => {
+    await openDevPage(page, '/login');
+    for (const provider of ['Google', null]) {
+      const start = await getFromApi(page, `/api/auth/cognito/start${provider ? `?provider=${provider}` : ''}`);
+      expect(start.status).toBe(200);
+      const authorization = new URL((start.body as { authorizationUrl: string }).authorizationUrl);
+      expect(authorization.pathname === '/oauth2/authorize'
+        && authorization.searchParams.get('identity_provider') === provider,
+        `Dev did not select the ${provider ?? 'email'} sign-in`).toBe(true);
+    }
+    expect((await getFromApi(page, '/api/auth/google/start')).status).toBe(410);
+    expect((await getFromApi(page, '/api/auth/google/callback')).status).toBe(410);
+  });
+
   test('dashboard loads for the signed-in account', async ({ devPage: page }) => {
     await openDevPage(page, '/dashboard');
     await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();
@@ -72,6 +88,20 @@ test.describe('deployed Dev authenticated smoke', () => {
       await submitToApi(page, 'Compare Offers', '/api/compare-offers');
       await expect(page.getByRole('heading', { name: /Comparison Results/ })).toBeVisible();
     });
+  });
+
+  test('owner revenue report stays hidden from a regular account', async ({ devPage: page }) => {
+    // Only configured owner accounts may read aggregate billing economics (#655).
+    // getFromApi fetches a relative URL, so open a Dev page first. The edge has no
+    // deep-link entry for /owner/revenue (it answers 404), so reach the route
+    // through the app's own router, as a signed-in user would.
+    await openDevPage(page, '/dashboard');
+    expect((await getFromApi(page, '/api/billing/economics')).status).toBe(404);
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/owner/revenue');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   });
 
   test('API documentation loads', async ({ devPage: page }) => {
