@@ -1,0 +1,208 @@
+# RR-831 controlled creation and recovery
+
+**Decision on 2026-12-15 — HOLD.** The disconnected pilot passed plan review.
+Creation remains blocked by the IAM findings below, missing creation and
+recovery identities, and the absence of an approved execution path. This
+runbook grants no authority to provision, change permissions, delete, cut
+over traffic or touch Production. A Dev release command covers only the
+existing application deployment.
+
+[Issue #831](https://github.com/moojjoo/recruiterreply/issues/831) ·
+[Operating design](ISOLATED_DEV_DESIGN.md) ·
+[Terraform root](../infra/aws/terraform/envs/dev-isolated/README.md) ·
+[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49674972889)
+
+## Reviewed boundary
+
+The protected run at `671c2dc332d6e244d5ec38ea9dfca18a72237070` verified
+21 creates, zero changes and zero destroys against the empty isolated prefix.
+It discarded the plan. Its digest identifies that review only. None of the
+21 resources has been accepted as deployed.
+
+| Fixed input | Required value |
+| --- | --- |
+| Account, region and AZ | `178522450316`, `us-east-1`, `us-east-1a` |
+| Root and workspace | `infra/aws/terraform/envs/dev-isolated`, `default`, explicit `pilot.tfvars` |
+| Backend | `recruiterreply-terraform-state-178522450316`, key `recruiterreply/isolated-dev/foundation.tfstate`, lock sibling `.tflock` |
+| Network | `10.240.8.0/24`, subnet `10.240.8.0/26`, no public address, no inbound or outbound rules |
+| Host | Canonical Ubuntu 24.04 amd64 `ami-0a084a1652a5603a3`, Linux `t3.small`, standard credits, IMDSv2 required |
+| Persistent storage | Encrypted gp3 root 10 GiB and dedicated 20 GiB data disk, initially blank |
+
+The [allowlist](../infra/aws/terraform/envs/dev-isolated/review/check-plan.jq)
+covers six foundation addresses, three host IAM resources, five empty secret
+records, five backup bucket resources, a lease table and an unattached
+lifecycle policy. The six-resource foundation and the pilot are alternative
+first plans. Never create one then switch to the other. Exclude gateway,
+EIP, routing, DNS, edge, shared database, application bootstrap and scheduling.
+
+## Read-only verification record
+
+Recheck at the creation window. Never interpret an access error as absence.
+
+- The state bucket owner check passed in us-east-1. Versioning, AES256 default
+  encryption, bucket-owner-enforced ownership and all four public access blocks
+  were enabled. No bucket policy or lifecycle configuration was present.
+  The isolated prefix had zero current objects, versions, delete markers or
+  pending multipart uploads. No state contents were read for this inventory.
+- Regional VPC ranges were `10.0.0.0/22` and `10.30.0.0/16`. No overlap
+  appeared in the observed specific routes. Two VPCs against a quota of five,
+  and two observed running/pending vCPUs against a standard On-Demand quota
+  of 32, leave nominal headroom. Recheck reservations, quotas, VPN ranges
+  and AZ capacity. An offering is no guarantee of launch capacity.
+- The AMI owner matched Canonical, architecture was x86_64 and its 8 GiB
+  root fits. Regional EBS encryption by default was off. Require explicit
+  encryption on **both** disks and verify their actual KMS keys after launch.
+- No matching pilot host role/profile, lifecycle policy, table, secret prefix,
+  backup bucket prefix, VPC, named instance or named data disk was observed.
+  Reconcile by ID and tags as well as name before retrying any failed operation.
+
+### IAM decisions
+
+The checks used IAM role/trust inspection, `SimulatePrincipalPolicy` for
+existing roles, `SimulateCustomPolicy` on the workflow session policy and
+mock-rendered Terraform policies, and IAM Access Analyzer policy validation.
+No real write or lifecycle action was attempted. Account inspection reported
+no AWS Organizations membership. The simulator cannot establish future
+resource-policy, key-policy, session or live service behavior. See
+[AWS simulator limits](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_testing-policies.html).
+
+| Identity | Evidence and disposition |
+| --- | --- |
+| Audit role | GitHub OIDC trust matched this repo's `terraform-readonly-audit` environment and STS audience. Environment requires review and permits only main. Self-review and administrator bypass are possible. The base role can read other Terraform state keys. The pilot session limits listings to the isolated prefix and reads to the exact state key. Simulated writes and deletes were denied. Keep that restriction and never elevate the audit role. |
+| Existing Terraform Dev role | Trust targets the email Dev plan environment. Its policy covers SES, DNS and S3. Simulation did not grant isolated state writes or passing the new host role. Exclude it. |
+| Existing application deployer | Trust spans Dev, Test and Production. Simulation did not grant the tested pilot state writes or host role pass. Exclude this shared identity from creation and lifecycle access. |
+| Proposed host | With the fixture instance ARN, regional token and SSM channel checks passed. Resource-specific secret reads, backend image pulls and backup uploads returned explicit deny even for intended targets. Removing only the source-instance deny in an in-memory diagnostic control yielded the expected allows. This isolates the condition for investigation. Keep the source restriction in place. |
+| Proposed lifecycle policy | Simulated start/stop worked only on the fixture host. Termination and another host were denied. Lease reads and updates succeeded for the fixture key and failed for a different key. **Missing key context also passed.** Keep this policy unattached. |
+| Provisioner and recovery operator | No dedicated isolated creation role or GitHub creation environment was identified. No approved recovery identity was demonstrated. Effective creation and recovery permissions remain unverified. |
+
+Access Analyzer returned no findings for the two proposed identity policies
+or the session policy. That result does not resolve the simulation failures.
+
+**Required policy follow-up before approval**
+
+1. Reproduce against [the host policy](../infra/aws/terraform/envs/dev-isolated/access.tf)
+   using the synthetic instance ARN and resource ARNs from
+   [the plan fixture](../infra/aws/terraform/envs/dev-isolated/tests/pilot.tftest.hcl).
+   Supply `ec2:SourceInstanceARN` and `aws:RequestedRegion`. Compare the
+   intended instance, a different instance and missing context. Require
+   positive evidence for the three allowed secret reads, approved ECR pull
+   and backup-prefix write. Require denial for bootstrap/migration reads,
+   backup reads and deletes, state, role passing and other environments.
+   Resolve the discrepancy using documented IAM semantics or an approved
+   isolated test. Never remove the deny to make the test pass.
+2. In a separate reviewed correction, pair the existing
+   `ForAllValues:StringEquals` on `dynamodb:LeadingKeys` with
+   `"Null": {"dynamodb:LeadingKeys": "false"}` in the same condition.
+   [AWS documents the missing-key behavior](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition_operators.html).
+   Simulating this candidate retained GetItem/UpdateItem on the correct
+   key and denied wrong, mixed and missing keys. No change to the reviewed policy
+   was made. Repeat positive, mixed-key, wrong-key and absent-key tests.
+3. Review the future identities below with IAM simulation and policy
+   validation. Record each action, resource class, context, decision and any
+   missing context. A missing positive, unexpected allow or unresolved result
+   blocks execution. Re-run the protected plan on the final reviewed main SHA.
+
+### Minimum future permissions and controls
+
+| Principal | Required boundary and tests |
+| --- | --- |
+| Creation job | Dedicated short-lived GitHub OIDC session for this repository and a new owner-reviewed main-only environment. Pin the trusted workflow, account, region and SHA. Disable bypass. No shared deployment credentials, persistent keys or local admin fallback. |
+| State access | Follow the [S3 backend contract](https://developer.hashicorp.com/terraform/language/backend/s3). Limit listing to isolated workspace discovery and the required prefix. Get/Put only the exact state and lock keys. Delete only the lock key for normal release. Deny state/version deletion, restoration, migration and all shared keys. Test lock acquisition and release permissions by simulation only during preparation. |
+| Infrastructure writes | Map provider reads, creation, configuration and tagging to the exact reviewed objects. Pin AMI, AZ, subnet, security group, storage encryption and new-resource tags where supported. Limit IAM names and enforce an independently controlled permissions boundary on new roles. Pass only the pilot host role to EC2. Forbid arbitrary role/policy attachment, changes to the boundary or provisioner, trust expansion, role chaining, shared resources, route edits and destructive actions. Review any required unscoped calls individually. |
+| Recovery | Separate time-limited owner-approved operator for inventory, encrypted evidence and version-specific state recovery. Keep normal writes disabled during recovery. Validate read access to prior isolated versions and deny shared state, live data, destructive operations and unrelated KMS keys. |
+| Runtime | Host, deployment, future controller and maintenance roles receive no Terraform state permissions. Check role passing, SSM issuers, backup bucket/TLS policy, KMS grants and access to other environments. Controller attachment, credentials, DB bootstrap and network access require later review. |
+
+## Cost decision
+
+AWS Price List API, us-east-1, checked 2026-12-15. USD for a full 730-hour
+month with 30 GiB retained gp3 and five secret records budgeted at full
+price. No discounts, taxes or shared-host savings assumed. The pilot has no
+scheduler, active controller, public IPv4 or NAT. **Budget $19.58 per month
+plus usage** until a verified stop mechanism exists. A disconnected host
+can still incur charges continuously.
+
+| Running hours | Linux compute | Disks | Five secrets | Pilot subtotal |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | $0.00 | $2.40 | $2.00 | $4.40 |
+| 40 | $0.83 | $2.40 | $2.00 | $5.23 |
+| 160 | $3.33 | $2.40 | $2.00 | $7.73 |
+| 730 | $15.18 | $2.40 | $2.00 | $19.58 |
+
+Calculate `hours × 0.0208 + 30 × 0.08 + 5 × 0.40`, rounding only the result.
+Rates are [T3 Linux](https://aws.amazon.com/ec2/instance-types/t3/),
+[gp3](https://aws.amazon.com/ebs/pricing/) and
+[Secrets Manager](https://aws.amazon.com/secrets-manager/pricing/).
+The later connected design adds $3.65 for a retained [IPv4 address](https://aws.amazon.com/vpc/pricing/)
+at $0.005/hour. Exclude that from this decision.
+
+- [S3 Standard](https://aws.amazon.com/s3/pricing/) starts at $0.023/GB-month,
+  $0.005 per 1,000 PUT/LIST and $0.004 per 10,000 GET requests. Count all
+  versions. For example, 14 retained 1 GB backups for a full month add $0.32
+  before requests. No expiry is configured. Storage can grow beyond this example.
+- [DynamoDB Standard on demand](https://aws.amazon.com/dynamodb/pricing/on-demand/)
+  is $0.125 per million read units and $0.625 per million write units,
+  plus $0.25/GB-month beyond the first 25 GB allowance. Secrets API calls
+  add $0.05 per 10,000. Include applicable state, logging, monitoring,
+  transfer, KMS and future automation costs separately.
+- Require an owner-approved monthly ceiling, a spend alert and a named
+  responder before creation. Compare actual tagged charges against the
+  estimate after the first billing day and first full month. Unknown or
+  growing usage pauses expansion. Never automate deletion for cost control.
+
+## Controlled creation window
+
+This sequence is for a **future separately authorized** operation. There
+is currently no approved write workflow. The audit workflow must stay read-only.
+
+1. **Owner and operator** record change window, approver, rollback lead,
+   expected runtime, spend limit, approved emergency stop path and recovery
+   evidence. Resolve every IAM finding. Review the separate bootstrap and
+   management design. Schedule no concurrent Terraform work. Verify the
+   shared service health and PostgreSQL uptime baseline through read-only
+   monitoring. Do not use the shared host as a target.
+2. **Operator** confirm the exact main SHA and locked Terraform/provider
+   versions, clean checkout, trusted artifacts and no environment overrides.
+   Repeat the inventory above. Run the [local tests and protected pilot review](../infra/aws/terraform/envs/dev-isolated/README.md).
+   Require the correct SHA, owner check, empty prefix and exact 21 addresses.
+   Stop on any lock, historic state, orphan, unknown owner, unapproved scope
+   or stale evidence. Preserve a timestamped empty-prefix record for first
+   creation. There is no previous state version to restore on a first write.
+3. **Future protected execution job** acquire exclusive orchestration access
+   and use native state locking. Generate a fresh saved plan from the same
+   reviewed configuration with the execution identity. Require the full
+   allowlist and checks again, no drift, imports, moves, deferred work,
+   changes or destroys. Review unknown values and prove references cannot
+   select shared resources. Keep the binary encrypted and short-lived in
+   restricted storage. Never post it, state, credentials or raw JSON to GitHub.
+4. **Owner** explicitly approve the exact creation scope, SHA, saved plan
+   digest, account, region, state key, estimated spend and time window.
+   **Operator** verify signature/provenance, hash and current SHA again.
+   Recheck state lineage/serial or initial absence and absence of competing
+   operations. If anything changed, discard approval and repeat review.
+   Only the approved saved plan may execute, once, with locking enabled.
+   Never regenerate and continue automatically after approval.
+5. **Operator** reconcile state addresses, AWS IDs, ownership, tags and
+   configuration. Require the new state version, expected lock release,
+   exact host/profile, encrypted volume attachment, isolated network,
+   private versioned backups, empty secret records, lease protection and
+   unattached lifecycle policy. Verify no unintended access, shared-service
+   interruption or routing changes. Record redacted results and actual spend.
+   Keep traffic and application deployment on the old Dev path. A disconnected
+   host cannot pass application acceptance. Leave #831 open.
+
+## Recovery decisions
+
+| Trigger | Immediate containment and recovery |
+| --- | --- |
+| Failure before writes | Stop the job, revoke approval and verify both state and AWS inventory. Resume only after a fresh clean review. |
+| Partial creation or timeout | Freeze automation and further writes. Do not retry, destroy, switch off the pilot input or run the six-resource path. Capture timestamps, request IDs, state serial/version and resource IDs in the restricted incident record. Compare every address against inventory. Preserve all disks and backups. Review a separate reconciliation plan for any orphan or missing binding. |
+| Lock remains | Identify the holder, run, operation and timestamp. Wait for active work. If abandoned, require independent confirmation and a separate authorized lock recovery. Never clear it merely to pass the empty-prefix check. |
+| Missing or damaged state | Preserve the current version and any encrypted failed-write recovery file. Compare prior versions offline in restricted storage against lineage, serial and actual IDs. An empty starting state cannot recover created objects. If no valid version exists, inventory and plan explicit reconciliation. Restoring state never rolls back AWS resources. Require a separately approved recovery and a fresh read-only comparison before resuming. |
+| Wrong target, unexpected access or shared-service impact | Halt further operations, alert the owner and security responder, preserve audit evidence and request containment of the isolated identity. Keep Production and routes unchanged. No automatic rollback or shared-service restart. |
+| Boot, volume or cost failure | Verify instance ARN, volume ID, AZ and encryption. Preserve data and never format a disk during recovery. Only a separately authorized instance-specific stop may limit compute charges. Keep both disks, record residual costs and investigate offline. |
+| Later database failure | This pilot has no database yet. Once deployed, freeze writers and restore a verified Dev-only backup to a fresh isolated database. Check grants, schema, fixture counts and authenticated CRUD before a separately approved switch. Follow the [operating design](ISOLATED_DEV_DESIGN.md) targets of 24-hour RPO and 60-minute RTO. |
+
+For every incident, document the last proven good point, residual charges,
+remaining risks, recovery owner and next approval. A populated prefix
+intentionally fails the first-creation review. Use a separately reviewed
+read-only reconciliation path for an existing deployment.
