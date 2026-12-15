@@ -6,6 +6,9 @@ resources on new, empty state. Do not set the input back to null as a shutdown
 mechanism; that would request destruction. Stop/start is a later, instance-only
 operation with its own authorization.
 
+See the [t3.small operating design](../../../../../docs/ISOLATED_DEV_DESIGN.md) for the
+reviewed candidate, future network costs and acceptance gates.
+
 ## Boundary of this patch
 
 - A distinct S3 state key with encryption and lockfiles in the **existing**
@@ -99,7 +102,7 @@ The summary omits raw plan data. No plan is retained or approved for execution.
    Dev route cutover and keep the old Dev path for a controlled rollback.
 
 At 40 of 730 hours/month, the modeled foundation before all unselected services
-is approximately $3.24/month for t3.small or $4.07/month for t3.medium (30
+is approximately $3.23/month for t3.small or $4.06/month for t3.medium (30
 GiB gp3 storage plus Linux compute at the referenced rates). A future active-only
 public IPv4 would add about $0.20/month; a retained one about $3.65/month.
 These are comparisons, not an approved quote or the complete runtime price.
