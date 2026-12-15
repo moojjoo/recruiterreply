@@ -77,6 +77,43 @@ identity whose email already belongs to another profile gets no session and
 no link, and `google-provider-session.spec.ts` checks the message that the
 login page then shows.
 
+## Linking check (#712)
+
+`GOOGLE_LIVE_CHECK=link` runs a second attended check instead: one Dev email
+account links the dedicated Google test account, and both sign-in methods then
+open the same profile.
+
+Before running it:
+
+- Have a Dev **email** test account in the application pool that you control.
+  Using the same address as the Google test account keeps the #766 check's
+  expected-email test valid afterwards.
+- The Google test account must not already be linked to any Dev profile. A
+  Google identity is linked to at most one profile, and a replaced one can
+  never be linked again, so this check fails with `google-already-linked` or
+  at `confirm-link` if a previous #766 run created a Google-only profile for
+  it. Run the linking check first, or use a Google account that has never
+  signed in to Dev.
+
+```bash
+export PLAYWRIGHT_ENV=dev
+export RR_RELEASE_SHA=<full 40-character deployed Dev SHA>
+export GOOGLE_LIVE_CHECK=link
+npx playwright test --config=playwright.google-live.config.ts
+```
+
+| Phase | Pass means |
+| --- | --- |
+| `dev-gate` | As above. |
+| `email-sign-in` | `Continue with email` returns a signed-in profile that lists an email method and no Google method. |
+| `link-google` | Profile's `Link Google account` goes through Google and returns to `/profile?link=confirm`. Nothing is linked yet. |
+| `confirm-link` | `Link Google sign-in` links it; the profile lists both methods and is unchanged. |
+| `google-returns-same-profile` | After app-only logout, Google sign-in opens the same profile. |
+| `email-returns-same-profile` | After app-only logout, email sign-in opens the same profile. |
+
+This must happen within 15 minutes of the email sign-in: linking needs a
+recent sign-in.
+
 ## Output
 
 The run prints one `GOOGLE_LIVE_RESULT` JSON line, and writes the same JSON to
@@ -91,6 +128,7 @@ discarded when the run ends.
 
 Add a row after each attended run.
 
-| Date (UTC) | Release SHA | Outcome | Notes |
-| --- | --- | --- | --- |
-| Not yet run | | not-run | |
+| Date (UTC) | Check | Release SHA | Outcome | Notes |
+| --- | --- | --- | --- | --- |
+| Not yet run | sign-in (#766) | | not-run | |
+| Not yet run | link (#712) | | not-run | |

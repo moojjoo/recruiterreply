@@ -16,6 +16,8 @@ const releaseSha = process.env.RR_RELEASE_SHA ?? '';
 const expectedEmail = (process.env.GOOGLE_LIVE_EXPECTED_EMAIL ?? '').trim().toLowerCase();
 const resultPath = process.env.GOOGLE_LIVE_RESULT_PATH;
 const handoffMs = Number(process.env.GOOGLE_LIVE_HANDOFF_MINUTES || 10) * 60_000;
+// GOOGLE_LIVE_CHECK=link runs the #712 email + Google linking check instead of the #766 sign-in check.
+const linkCheck = process.env.GOOGLE_LIVE_CHECK === 'link';
 
 const appOrigin = new URL(baseURL).origin;
 const appAuthHost = 'app-auth-dev.recruiterreply.com';
@@ -70,6 +72,11 @@ const fingerprint = (value: string) => createHash('sha256').update(value).digest
 
 /** Starts Google from /login and waits for the person to return to RecruiterReply. */
 async function signInWithGoogle(page: Page) {
+  return signInWith(page, 'Continue with Google');
+}
+
+/** Starts a sign-in method from /login and waits for the person to return to RecruiterReply. */
+async function signInWith(page: Page, button: 'Continue with Google' | 'Continue with email') {
   const visitedHosts = new Set<string>();
   const recordHost = (frame: { url(): string }) => {
     try { visitedHosts.add(new URL(frame.url()).hostname); } catch { /* about:blank */ }
@@ -77,7 +84,7 @@ async function signInWithGoogle(page: Page) {
   page.on('framenavigated', recordHost);
   try {
     await page.goto('/login');
-    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await page.getByRole('button', { name: button }).click();
     await waitForPerson(page, (url) => url.origin !== appOrigin || returnedToApplication(url), 60_000);
     await waitForPerson(page, returnedToApplication);
   } finally {
@@ -90,12 +97,13 @@ async function signInWithGoogle(page: Page) {
   // A warm Google session can skip the Google page entirely, but the flow
   // must still pass through the application's Cognito domain.
   if (!visitedHosts.has(appAuthHost)) throw new HandoffError('application-cognito-not-visited');
-  return { reachedGoogle: visitedHosts.has(googleHost) };
+  return { reachedGoogle: button === 'Continue with Google' ? visitedHosts.has(googleHost) : true };
 }
 
 test.describe.configure({ mode: 'serial' });
 
 test('Dev Google sign-in, return sign-in and app-only logout', async ({ page, context }) => {
+  test.skip(linkCheck, 'GOOGLE_LIVE_CHECK=link runs the linking check only.');
   expect(releaseSha, 'RR_RELEASE_SHA must be the full 40-character deployed Dev release SHA').toMatch(/^[0-9a-f]{40}$/);
   expect(expectedEmail, 'GOOGLE_LIVE_EXPECTED_EMAIL must name the dedicated Google test account').toMatch(/^[^@\s]+@[^@\s]+$/);
   const startedAt = new Date().toISOString();
@@ -155,3 +163,90 @@ test('Dev Google sign-in, return sign-in and app-only logout', async ({ page, co
   }
 });
 
+
+/** Lists the profile's linked sign-in methods. Only method names leave the page. */
+async function linkedMethods(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/auth/identities', { credentials: 'include' });
+    if (!response.ok) return [];
+    return ((await response.json()) as { method: string | null }[]).map(identity => String(identity.method));
+  });
+}
+
+async function appOnlyLogout(page: Page) {
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Logout' }).click();
+  await waitForPerson(page, (url) => url.origin === appOrigin && url.pathname === '/login', 30_000);
+  if ((await currentProfile(page)).status !== 401) throw new HandoffError('app-session-still-active');
+}
+
+const linkPhaseNames = ['dev-gate', 'email-sign-in', 'link-google', 'confirm-link', 'google-returns-same-profile',
+  'email-returns-same-profile'];
+
+test('Dev email account links Google and both open the same profile (#712)', async ({ page }) => {
+  test.skip(!linkCheck, 'Set GOOGLE_LIVE_CHECK=link to run the linking check.');
+  expect(releaseSha, 'RR_RELEASE_SHA must be the full 40-character deployed Dev release SHA').toMatch(/^[0-9a-f]{40}$/);
+  const startedAt = new Date().toISOString();
+  let profileFingerprint = '';
+  const sameProfile = async () => {
+    const profile = await currentProfile(page);
+    if (profile.status !== 200 || !profile.id) throw new HandoffError(`auth-me-${profile.status}`);
+    if (fingerprint(profile.id) !== profileFingerprint) throw new HandoffError('different-profile');
+  };
+
+  try {
+    await phase('dev-gate', async () => {
+      await page.goto('/login', { waitUntil: 'commit' });
+      if (new URL(page.url()).origin === appOrigin) throw new HandoffError('dev-gate-not-enforced');
+      console.log('Handoff: sign in to the Dev gate in the browser window.');
+      await waitForPerson(page, onApplicationPage);
+    });
+
+    await phase('email-sign-in', async () => {
+      console.log('Handoff: sign in with the Dev email test account (password or emailed code).');
+      await signInWith(page, 'Continue with email');
+      const profile = await currentProfile(page);
+      if (profile.status !== 200 || !profile.id) throw new HandoffError(`auth-me-${profile.status}`);
+      profileFingerprint = fingerprint(profile.id);
+      const methods = await linkedMethods(page);
+      if (!methods.includes('email')) throw new HandoffError('email-method-not-listed');
+      if (methods.includes('google')) throw new HandoffError('google-already-linked');
+    });
+
+    await phase('link-google', async () => {
+      await page.goto('/profile');
+      await page.getByRole('button', { name: 'Link Google account' }).click();
+      console.log('Handoff: complete Google sign-in with the dedicated Google test account.');
+      await waitForPerson(page, (url) => url.origin !== appOrigin, 60_000);
+      await waitForPerson(page, (url) => onApplicationPage(url) && url.pathname === '/profile');
+      if (new URL(page.url()).searchParams.get('link') !== 'confirm') throw new HandoffError('link-not-pending');
+    });
+
+    await phase('confirm-link', async () => {
+      await page.getByRole('button', { name: 'Link Google sign-in' }).click();
+      await expect(page.getByRole('region', { name: /Confirm Google sign-in/ })).toBeHidden({ timeout: 30_000 });
+      const methods = await linkedMethods(page);
+      if (!methods.includes('email') || !methods.includes('google')) throw new HandoffError('methods-not-both-linked');
+      await sameProfile();
+    });
+
+    await phase('google-returns-same-profile', async () => {
+      await appOnlyLogout(page);
+      console.log('Handoff: choose the same Google test account if Google asks.');
+      await signInWith(page, 'Continue with Google');
+      await sameProfile();
+    });
+
+    await phase('email-returns-same-profile', async () => {
+      await appOnlyLogout(page);
+      console.log('Handoff: sign in with the Dev email test account again.');
+      await signInWith(page, 'Continue with email');
+      await sameProfile();
+    });
+  } finally {
+    const summary = summarizeRun({ check: 'dev-email-google-live-link', releaseSha, startedAt, phases,
+      expected: linkPhaseNames });
+    console.log(`GOOGLE_LIVE_RESULT ${JSON.stringify(summary)}`);
+    if (resultPath) await writeFile(resultPath, `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
+  }
+});
