@@ -99,16 +99,44 @@ terraform test -test-directory=review -var-file=pilot.tfvars -verbose -json |
 The check requires a successful test and an exact create-only address set.
 It cannot establish that remote state is empty, that names remain available,
 or that future IAM and network access will work. Review any change to these
-inputs and recheck AWS inventory. The protected workflow below validates
-**only the six foundation resources**. A separate approved review path for
-the full pilot is required before any provisioning. Keep the foundation allowlist intact.
+inputs and recheck AWS inventory.
 
 ## Protected remote review
 
-Before dispatch, verify the `terraform-readonly-audit` environment restricts
-deployments to main and requires review. Confirm its `TERRAFORM_AUDIT_ROLE_ARN`
-matches the repository audit role. Dispatch **Terraform read-only isolated Dev
-foundation plan** from `main` with the exact reviewed SHA, a canonical private
+Before either dispatch, verify that `terraform-readonly-audit` restricts
+deployments to the `main` branch and requires review. Confirm its
+`TERRAFORM_AUDIT_ROLE_ARN` matches the repository audit role. Check the
+reviewed commit is still the tip of `main`. Coordinate with other operators
+to avoid concurrent state operations. Both workflows run without state locks.
+
+### Full disconnected pilot (21 creates)
+
+After merge, select **Terraform read-only isolated Dev pilot plan** in
+GitHub Actions. Dispatch from `main` with only `expected_sha` set to the
+reviewed 40-character main commit. Before approving the environment, check
+the run's repository, ref, commit, workflow, pinned [pilot inputs](pilot.tfvars)
+and [resource allowlist](review/check-plan.jq). Do not approve a changed SHA.
+The workflow takes no caller-supplied paths, credentials or Terraform flags.
+
+The short-lived audit session can list only the isolated prefix and read
+only the foundation state key. The [review script](review/remote-plan.sh)
+checks bucket ownership and requires an empty prefix before initialization
+and after validation. A failed listing, existing object or lock blocks review.
+Stop and investigate any conflict without clearing state or locks. These
+checks cannot exclude a transient concurrent writer.
+
+Require a successful job and a summary showing the reviewed SHA, plan digest
+and 21 creates. A skipped job provides no evidence. The remote filter requires
+a complete, error-free plan with passed checks, the pinned disconnected
+t3.small configuration and exactly the expected managed creates. Drift,
+imports, moves, deferred changes, action invocations and output changes
+fail review. The plan and private logs are temporary. The digest identifies
+this review only and cannot authorize provisioning. No IAM permission
+simulation, live capacity validation or connectivity test is performed.
+
+### Foundation only (six creates)
+
+Dispatch **Terraform read-only isolated Dev foundation plan** from `main` with the exact reviewed SHA, a canonical private
 `/24`, a reviewed x86_64 AMI ID and either `t3.small` or `t3.medium`. Verify
 AMI provenance, architecture, disk requirements and network overlap separately.
 

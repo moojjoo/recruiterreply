@@ -1,0 +1,89 @@
+name: Terraform read-only isolated Dev pilot plan
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+
+concurrency:
+  group: terraform-readonly-dev-isolated-pilot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  isolated-dev-pilot-plan:
+    if: github.repository == 'moojjoo/recruiterreply' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha
+    runs-on: ubuntu-24.04
+    environment: terraform-readonly-audit
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: infra/aws/terraform/envs/dev-isolated
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify immutable trusted dispatch
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "moojjoo/recruiterreply"
+          test "$GITHUB_REF" = "refs/heads/main"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_wrapper: false
+          terraform_version: '1.14.3'
+
+      - name: Validate formatting and local configuration
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
+          terraform test -no-color
+
+      - name: Validate audit role before authentication
+        env:
+          AUDIT_ROLE_ARN: ${{ vars.TERRAFORM_AUDIT_ROLE_ARN }}
+        run: test "$AUDIT_ROLE_ARN" = "arn:aws:iam::178522450316:role/recruiterreply-terraform-audit-role"
+
+      - name: Authenticate read-only AWS audit role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-region: us-east-1
+          role-to-assume: ${{ vars.TERRAFORM_AUDIT_ROLE_ARN }}
+          role-session-name: isolated-dev-pilot-plan-${{ github.run_id }}
+          allowed-account-ids: '178522450316'
+          inline-session-policy: >-
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucket",
+                  "Resource": "arn:aws:s3:::recruiterreply-terraform-state-178522450316",
+                  "Condition": {"StringLike": {"s3:prefix": "recruiterreply/isolated-dev/*"}}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": "arn:aws:s3:::recruiterreply-terraform-state-178522450316/recruiterreply/isolated-dev/foundation.tfstate"
+                }
+              ]
+            }
+
+      - name: Verify empty isolated state and complete 21-create pilot
+        run: bash review/remote-plan.sh
