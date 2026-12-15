@@ -9,7 +9,7 @@ operation with its own authorization.
 See the [t3.small operating design](../../../../../docs/ISOLATED_DEV_DESIGN.md) for the
 reviewed candidate, future network costs and acceptance gates.
 
-## Boundary of this patch
+## Disconnected foundation
 
 - A distinct S3 state key with encryption and lockfiles in the **existing**
   state bucket. The S3 backend and AWS resource provider each pin their caller
@@ -19,14 +19,49 @@ reviewed candidate, future network costs and acceptance gates.
   dependencies, imports or moves.
 - One VPC, one non-public subnet, and a security group with zero ingress and
   egress. No Internet gateway, NAT, endpoint, peering, public IP, DNS or
-  CloudFront change. No SSH, instance role, provisioning script or deployment
-  controller. There is intentionally no route to the candidate or the shared
+  CloudFront change. The foundation has no SSH, instance profile,
+  provisioning script or deployment controller. There is intentionally no route to the candidate or the shared
   databases.
 - One x86_64 t3 candidate with encrypted 10 GiB gp3 root storage and a
   separate encrypted 20 GiB gp3 data volume protected against destruction.
   Validate the chosen trusted AMI fits the root disk before approving the real
   plan. The data disk is attached but **not** formatted or mounted. There is
   no PostgreSQL instance, application, identity pool or real data here.
+
+## Explicit t3.small pilot
+
+Pass [pilot.tfvars](pilot.tfvars) explicitly to select the extended plan.
+It pins the reviewed AMI, CIDR and instance type. The pilot uses us-east-1a.
+The host remains disconnected. There is no EIP, gateway, route resource,
+peering, endpoint, edge change, DNS change or connection to shared state.
+No bootstrap runs and PostgreSQL is not installed.
+
+The pilot plan has **21 creates total**. It includes the six foundation
+addresses with a pinned subnet AZ and dedicated EC2 profile, plus these 15
+resources.
+
+| Count | Purpose |
+| ---: | --- |
+| 3 | EC2 role, instance profile and inline policy for the pilot instance |
+| 5 | Empty Secrets Manager records for runtime, proxy, edge signing, bootstrap and migration |
+| 5 | Backup bucket, public access block, versioning, default encryption and TLS policy |
+| 2 | On-demand DynamoDB lease table with deletion protection and an unattached lifecycle policy |
+
+The host policy restricts requests to credentials issued to the pilot. It permits regional agent
+channels, backend image pulls, runtime/proxy/signing secret reads and uploads
+under the new bucket's postgres prefix. No bootstrap or migration credentials,
+backup reads, Terraform access, start/stop or IAM administration are granted.
+Secret values must be populated independently. No backup expiration is set.
+The controller policy scopes start/stop to the new instance and lease access
+to its ID. No controller principal, scheduler or deployment trust is created.
+Before any live use, verify effective permissions, resource policies, who
+can pass the profile or issue commands, and the lease and recovery controls
+in the operating design. Capacity, connectivity and database recovery remain
+untested.
+
+The two plans are **alternatives against empty state**. Do not deploy the
+foundation first or toggle pilot mode on existing infrastructure. The AZ pin
+could otherwise replace the subnet. Never apply a plan from this review.
 
 ## Validate without AWS
 
@@ -40,12 +75,33 @@ terraform validate
 terraform test
 ```
 
-Every test run declares `command = plan` and uses Terraform's mocked AWS
-provider. The enabled fixture uses a fictional AMI ID, not a deployment
-parameter. Run from a fresh checkout rather than from an already initialized
-remote backend. This verifies intended plan shape, not actual AWS topology,
+The default test directory uses only `command = plan` and Terraform's mocked
+AWS provider. The legacy foundation fixture uses a fictional AMI ID. The
+pilot test pins the reviewed input and supplies synthetic resource identifiers.
+Use a clean checkout with no initialized remote backend. This verifies intended plan shape, not actual AWS topology,
 availability, permissions, detach/restart, database or capacity. Do not put
 provider state, plan JSON or credential values in CI artifacts or in this repo.
+
+## Provider-backed pilot review without remote state
+
+In a clean checkout after backend-disabled initialization, use the intended
+account's read-only credentials and Terraform 1.14.3. Inspect the test file
+first. It must contain only a plan run. This explicit test directory uses
+the AWS provider and ephemeral test state. Pipe directly into the allowlist
+check, without logging the verbose stream or saving artifacts.
+
+```bash
+set -o pipefail
+terraform test -test-directory=review -var-file=pilot.tfvars -verbose -json |
+  jq -serf review/check-plan.jq
+```
+
+The check requires a successful test and an exact create-only address set.
+It cannot establish that remote state is empty, that names remain available,
+or that future IAM and network access will work. Review any change to these
+inputs and recheck AWS inventory. The protected workflow below validates
+**only the six foundation resources**. A separate approved review path for
+the full pilot is required before any provisioning. Keep the foundation allowlist intact.
 
 ## Protected remote review
 
@@ -73,13 +129,13 @@ The summary omits raw plan data. No plan is retained or approved for execution.
    sibling, but cannot delete state or access shared state. Do not widen bucket
    listing to enumerate other workspaces. Deployment/start-stop identities must
    not access Terraform state. Compare network inventory and pin an approved AMI.
-2. Choose and cost a Dev-only egress/management design and a stable Dev origin.
+2. Verify the proposed Dev-only egress costs and stable origin before connectivity.
    The shared IP must not be moved or serve as an automatic fallback. A
    changing public IP is not a stable origin. Compare ingress restricted to
    the approved private-origin contract and secure host access, including
    prerequisites for SSM, ECR and Secrets Manager. No open SSH or database
    ports. Do not assume NAT/interface endpoints are free when compute stops.
-3. Define a Dev-only profile restricted to exact Dev secret and session
+3. Review the proposed Dev-only profile and restrict exact Dev secret and session
    resources, read-only image access, and Dev-specific logs/backups as required.
    No broad managed policy or permissions passed from the existing shared
    instance. Distinguish host identity from Dev deployment and start/stop

@@ -4,8 +4,18 @@ variable "foundation" {
     vpc_cidr      = string
     ami_id        = string
     instance_type = string
+    pilot         = optional(bool, false)
   })
   default = null
+
+  validation {
+    condition = var.foundation == null || try(!var.foundation.pilot || (
+      var.foundation.instance_type == "t3.small" &&
+      var.foundation.vpc_cidr == "10.240.8.0/24" &&
+      var.foundation.ami_id == "ami-0a084a1652a5603a3"
+    ), false)
+    error_message = "Pilot mode requires the reviewed t3.small, network and Ubuntu AMI from pilot.tfvars."
+  }
 
   validation {
     condition = var.foundation == null || try(

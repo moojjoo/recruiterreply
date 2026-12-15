@@ -10,7 +10,12 @@ run "default_has_no_resources" {
       length(aws_security_group.dev) == 0 &&
       length(aws_instance.dev) == 0 &&
       length(aws_ebs_volume.dev_data) == 0 &&
-      length(aws_volume_attachment.dev_data) == 0
+      length(aws_volume_attachment.dev_data) == 0 &&
+      length(aws_iam_role.host) == 0 &&
+      length(aws_iam_policy.lifecycle) == 0 &&
+      length(aws_dynamodb_table.lifecycle) == 0 &&
+      length(aws_s3_bucket.backups) == 0 &&
+      length(aws_secretsmanager_secret.dev) == 0
     )
     error_message = "The null input must not create any AWS resources."
   }
@@ -29,6 +34,11 @@ run "synthetic_candidate_is_disconnected_and_persistent" {
 
   assert {
     condition = (
+      length(aws_iam_instance_profile.host) == 0 &&
+      length(aws_secretsmanager_secret.dev) == 0 &&
+      length(aws_s3_bucket.backups) == 0 &&
+      length(aws_iam_policy.lifecycle) == 0 &&
+      length(aws_dynamodb_table.lifecycle) == 0 &&
       !aws_subnet.dev[0].map_public_ip_on_launch &&
       !aws_instance.dev[0].associate_public_ip_address &&
       length(aws_security_group.dev[0].ingress) == 0 &&
