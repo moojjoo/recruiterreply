@@ -150,6 +150,9 @@ The summary omits raw plan data. No plan is retained or approved for execution.
 
 ## Required before requesting real apply review
 
+See the [controlled creation and recovery runbook](../../../../../docs/ISOLATED_DEV_CREATION.md)
+for the IAM hold, verified rates and future approval sequence.
+
 1. Verify the backend caller and S3 bucket owner independently using approved
    read-only checks before remote initialization. Use only the default workspace
    and never migrate state. Review the effective policy: infrastructure can
