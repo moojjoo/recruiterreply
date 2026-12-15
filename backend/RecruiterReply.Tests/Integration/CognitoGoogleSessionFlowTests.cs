@@ -56,7 +56,7 @@ public sealed class CognitoGoogleSessionFlowTests
         browser.Cookies[PerimeterCookie] = "synthetic-perimeter-session";
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/auth/me")).StatusCode);
 
-        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test");
+        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test", Google: true);
         Assert.Equal(Dashboard, await browser.SignInAsync("Google"));
         var account = await browser.GetAccountAsync();
         Assert.Equal("new.user@example.test", account.Email);
@@ -80,7 +80,7 @@ public sealed class CognitoGoogleSessionFlowTests
     {
         await using var host = await AppHost.StartAsync();
         var browser = host.NewBrowser();
-        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test");
+        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test", Google: true);
 
         var landing = await browser.SignInAsync("Google");
         await browser.GetAccountAsync();
@@ -101,7 +101,7 @@ public sealed class CognitoGoogleSessionFlowTests
         Assert.Equal(Dashboard, await owner.SignInAsync());
         var account = await owner.GetAccountAsync();
 
-        host.SignedInAt = new SyntheticIdentity("google-subject", "Shared@Example.test");
+        host.SignedInAt = new SyntheticIdentity("google-subject", "Shared@Example.test", Google: true);
         var other = host.NewBrowser();
         Assert.Equal(LoginFailed, await other.SignInAsync("Google"));
 
@@ -130,7 +130,7 @@ public sealed class CognitoGoogleSessionFlowTests
     public async Task CallbackReplayedInAnotherBrowser_IsRefused()
     {
         await using var host = await AppHost.StartAsync();
-        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test");
+        host.SignedInAt = new SyntheticIdentity("google-subject", "new.user@example.test", Google: true);
         var browser = host.NewBrowser();
         await browser.SignInAsync("Google");
 
@@ -195,7 +195,8 @@ public sealed class CognitoGoogleSessionFlowTests
         return null;
     }
 
-    private sealed record SyntheticIdentity(string Subject, string Email);
+    // Google users carry Cognito's signed "identities" claim, as real federated tokens do (#712).
+    private sealed record SyntheticIdentity(string Subject, string Email, bool Google = false);
 
     private sealed class AppHost : IAsyncDisposable
     {
@@ -323,9 +324,17 @@ public sealed class CognitoGoogleSessionFlowTests
         {
             var form = QueryHelpers.ParseQuery(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             if (!_nonces.TryRemove(form["code"].ToString(), out var nonce)) return new HttpResponseMessage(HttpStatusCode.BadRequest);
-            var idToken = Token(ClientId, new Claim("token_use", "id"), new Claim("nonce", nonce),
-                new Claim("sub", SignedInAt.Subject), new Claim("email", SignedInAt.Email), new Claim("email_verified", "true"),
-                new Claim("auth_time", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()));
+            var idClaims = new List<Claim>
+            {
+                new("token_use", "id"), new("nonce", nonce), new("sub", SignedInAt.Subject),
+                new("email", SignedInAt.Email), new("email_verified", "true"),
+                new("auth_time", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString())
+            };
+            if (SignedInAt.Google)
+                idClaims.Add(new Claim("identities",
+                    """{"userId":"100000000000000000001","providerName":"Google","providerType":"Google","issuer":null,"primary":"true"}""",
+                    JsonClaimValueTypes.Json));
+            var idToken = Token(ClientId, [.. idClaims]);
             var accessToken = Token(null, new Claim("token_use", "access"), new Claim("client_id", ClientId),
                 new Claim("sub", SignedInAt.Subject), new Claim("scope", $"openid {ApiResource}/read"));
             const string refreshToken = "synthetic-refresh-token";
