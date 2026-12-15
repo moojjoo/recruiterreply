@@ -12,6 +12,7 @@ namespace RecruiterReply.Tests.Integration;
 
 // Runs only with an explicitly provided, disposable PostgreSQL database.
 // Never point BILLING_TEST_DATABASE_URL at a shared environment.
+[Collection("BillingPostgres")]
 public sealed class BillingWebhookPostgresTests
 {
     private const string WebhookSecret = "whsec_test_secret";

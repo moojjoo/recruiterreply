@@ -37,6 +37,7 @@ public class RecruiterPipelineService : IRecruiterPipelineService
     public async Task ProcessMessageAsync(GmailConnectionEntity connection, string accessToken, string messageId, CancellationToken cancellationToken = default)
     {
         var userId = connection.UserId;
+        using var aiAttribution = AiUsageAttribution.Begin(userId);
         if (await _repository.EmailExistsAsync(userId, messageId, cancellationToken))
         {
             return;

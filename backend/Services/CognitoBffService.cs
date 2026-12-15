@@ -267,10 +267,7 @@ public sealed class CognitoBffService : ICognitoBffService
 
     private void EnsureConfigured()
     {
-        if (!_options.Enabled || string.IsNullOrWhiteSpace(_options.Issuer) || string.IsNullOrWhiteSpace(_options.ClientId)
-            || string.IsNullOrWhiteSpace(_options.ClientSecret) || string.IsNullOrWhiteSpace(_options.Domain)
-            || string.IsNullOrWhiteSpace(_options.ResourceIdentifier)
-            || string.IsNullOrWhiteSpace(_options.RedirectUri))
+        if (!_options.IsReady)
             throw new InvalidOperationException("Cognito BFF is not configured.");
     }
 

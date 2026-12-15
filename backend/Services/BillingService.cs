@@ -17,14 +17,16 @@ public class BillingService : IBillingService
     private readonly ILogger<BillingService> _logger;
     private readonly IStripeClient? _stripeClient;
     private readonly RecruiterReplyDbContext? _dbContext;
+    private readonly IStripeBillingLedger? _billingLedger;
 
-    public BillingService(IUserRepository userRepository, IConfiguration configuration, ILogger<BillingService> logger, IStripeClient? stripeClient = null, RecruiterReplyDbContext? dbContext = null)
+    public BillingService(IUserRepository userRepository, IConfiguration configuration, ILogger<BillingService> logger, IStripeClient? stripeClient = null, RecruiterReplyDbContext? dbContext = null, IStripeBillingLedger? billingLedger = null)
     {
         _userRepository = userRepository;
         _configuration = configuration;
         _logger = logger;
         _stripeClient = stripeClient;
         _dbContext = dbContext;
+        _billingLedger = billingLedger;
     }
 
     public async Task<string> CreateCheckoutSessionAsync(Guid userId, string tier, string interval = BillingIntervals.Month, CancellationToken cancellationToken = default)
@@ -286,10 +288,95 @@ public class BillingService : IBillingService
             case "customer.subscription.deleted":
                 await HandleSubscriptionDeletedAsync(stripeEvent, cancellationToken);
                 break;
+            case "customer.subscription.created":
+            case "invoice.payment_failed":
+            case "refund.created":
+                // Revenue reconciliation only; these events never change entitlements.
+                break;
             default:
                 _logger.LogInformation("Unhandled Stripe webhook event type {EventType}", stripeEvent.Type);
-                break;
+                return;
         }
+
+        await RecordBillingFactAsync(stripeEvent, cancellationToken);
+    }
+
+    /// <summary>
+    /// Records the reconciliation fact after the entitlement change succeeds, so a failed delivery
+    /// that Stripe retries is still recorded exactly once.
+    /// </summary>
+    private async Task RecordBillingFactAsync(Event stripeEvent, CancellationToken cancellationToken)
+    {
+        if (_billingLedger is null) return;
+        var fact = StripeBillingFactMapper.FromEvent(stripeEvent, ResolveTierFromPriceId);
+        if (fact is null) return;
+        if (!await _billingLedger.RecordAsync(fact, cancellationToken))
+        {
+            _logger.LogInformation("Stripe billing fact already recorded for event type {EventType}", stripeEvent.Type);
+        }
+    }
+
+    /// <summary>Stripe mode the configured secret key belongs to, or null when unknown.</summary>
+    public bool? ConfiguredLivemode() => ExpectsLivemode(_configuration["Stripe:SecretKey"]);
+
+    private static bool? ExpectsLivemode(string? key) => key switch
+    {
+        not null when key.StartsWith("sk_live_", StringComparison.Ordinal) || key.StartsWith("rk_live_", StringComparison.Ordinal) => true,
+        not null when key.StartsWith("sk_test_", StringComparison.Ordinal) || key.StartsWith("rk_test_", StringComparison.Ordinal) => false,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Records the current state of every subscription, and every paid subscription invoice and refund,
+    /// from the configured Stripe mode. Safe to repeat: money movements are unique by Stripe object.
+    /// </summary>
+    public async Task<StripeBackfillResult> BackfillBillingLedgerAsync(CancellationToken cancellationToken = default)
+    {
+        if (_billingLedger is null)
+            throw new InvalidOperationException("The billing ledger is not configured.");
+        var livemode = ConfiguredLivemode()
+            ?? throw new InvalidOperationException("The Stripe mode is not configured.");
+
+        var now = TimeProvider.System.GetUtcNow();
+        var snapshotId = now.ToUnixTimeSeconds();
+        int subscriptions = 0, invoices = 0, refunds = 0;
+
+        var subscriptionService = _stripeClient is null ? new SubscriptionService() : new SubscriptionService(_stripeClient);
+        await foreach (var subscription in subscriptionService.ListAutoPagingAsync(
+            new SubscriptionListOptions { Status = "all", Limit = 100 }, cancellationToken: cancellationToken))
+        {
+            var fact = StripeBillingFactMapper.FromSubscription(subscription, $"backfill:{subscription.Id}:{snapshotId}",
+                "backfill.subscription", livemode, now, ResolveTierFromPriceId);
+            if (fact is not null && await _billingLedger.RecordAsync(fact, cancellationToken)) subscriptions++;
+        }
+
+        var invoiceService = _stripeClient is null ? new InvoiceService() : new InvoiceService(_stripeClient);
+        await foreach (var invoice in invoiceService.ListAutoPagingAsync(
+            new InvoiceListOptions { Status = "paid", Limit = 100 }, cancellationToken: cancellationToken))
+        {
+            var subscriptionId = invoice.Parent?.SubscriptionDetails?.SubscriptionId;
+            if (!PaidInvoiceRules.IsEligible(invoice.Id, invoice.Status, invoice.AmountPaid, invoice.Currency, subscriptionId is not null))
+                continue;
+            var paidAt = invoice.StatusTransitions?.PaidAt ?? invoice.Created;
+            var fact = new StripeBillingFact($"backfill:{invoice.Id}", "backfill.invoice", livemode,
+                new DateTimeOffset(DateTime.SpecifyKind(paidAt, DateTimeKind.Utc)), StripeBillingFactTypes.InvoicePaid, invoice.Id,
+                SubscriptionId: subscriptionId, Currency: invoice.Currency.ToLowerInvariant(), AmountMinor: invoice.AmountPaid);
+            if (await _billingLedger.RecordAsync(fact, cancellationToken)) invoices++;
+        }
+
+        var refundService = _stripeClient is null ? new RefundService() : new RefundService(_stripeClient);
+        await foreach (var refund in refundService.ListAutoPagingAsync(
+            new RefundListOptions { Limit = 100 }, cancellationToken: cancellationToken))
+        {
+            if (refund.Amount <= 0 || string.IsNullOrWhiteSpace(refund.Currency) || refund.Status is "failed" or "canceled")
+                continue;
+            var fact = new StripeBillingFact($"backfill:{refund.Id}", "backfill.refund", livemode,
+                new DateTimeOffset(DateTime.SpecifyKind(refund.Created, DateTimeKind.Utc)), StripeBillingFactTypes.Refund, refund.Id,
+                Currency: refund.Currency.ToLowerInvariant(), AmountMinor: refund.Amount);
+            if (await _billingLedger.RecordAsync(fact, cancellationToken)) refunds++;
+        }
+
+        return new StripeBackfillResult(subscriptions, invoices, refunds);
     }
 
     /// <summary>
@@ -298,13 +385,7 @@ public class BillingService : IBillingService
     /// </summary>
     private void EnsureEventMatchesConfiguredMode(Event stripeEvent)
     {
-        var key = _configuration["Stripe:SecretKey"];
-        bool? expectsLive = key switch
-        {
-            not null when key.StartsWith("sk_live_", StringComparison.Ordinal) || key.StartsWith("rk_live_", StringComparison.Ordinal) => true,
-            not null when key.StartsWith("sk_test_", StringComparison.Ordinal) || key.StartsWith("rk_test_", StringComparison.Ordinal) => false,
-            _ => null,
-        };
+        var expectsLive = ExpectsLivemode(_configuration["Stripe:SecretKey"]);
         if (expectsLive is not null && stripeEvent.Livemode != expectsLive)
         {
             throw new StripeException("The webhook event mode does not match the configured Stripe environment.");

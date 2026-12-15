@@ -6,9 +6,12 @@ import { pathToFileURL } from 'node:url';
 export const STRIPE_API_VERSION = '2025-04-30.basil';
 export const REQUIRED_EVENTS = Object.freeze([
   'checkout.session.completed',
+  'customer.subscription.created',
   'customer.subscription.deleted',
   'customer.subscription.updated',
   'invoice.paid',
+  'invoice.payment_failed',
+  'refund.created',
 ]);
 
 export const ENVIRONMENTS = Object.freeze({

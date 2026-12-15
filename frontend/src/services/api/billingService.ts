@@ -27,3 +27,54 @@ export const billingService = {
 
   getUsage: () => apiClient.get<UsageStatus>("/billing/usage"),
 };
+
+export interface CurrencyEconomics {
+  currency: string;
+  cashCollectedMinor: number | null;
+  refundsMinor: number | null;
+  aiCostMinor: number | null;
+  contributionMinor: number | null;
+  cashLessRefundsAndAiCostMinor: number | null;
+}
+
+export interface PlanEconomics {
+  plan: string;
+  paidActive: number;
+  contractedMrrMinor: number | null;
+  cashCollectedMinorByCurrency: Record<string, number>;
+  aiCostMinor: number | null;
+  usdCashLessAiCostMinor: number | null;
+}
+
+export interface SubscriptionEconomicsReport {
+  periodStartUtc: string;
+  periodEndUtc: string;
+  environment: string;
+  contractedMrrMinor: number | null;
+  contractedArrMinor: number | null;
+  paidActive: number | null;
+  currencies: CurrencyEconomics[];
+  dataFreshnessUtc: string | null;
+  warnings: string[];
+  trialsStarted: number | null;
+  failedPaymentInvoices: number | null;
+  recoveredPaymentInvoices: number | null;
+  plans: PlanEconomics[] | null;
+}
+
+export interface SubscriptionEconomicsDashboard {
+  mode: "live" | "test";
+  generatedAtUtc: string;
+  ledgerCoverageStartUtc: string | null;
+  current: SubscriptionEconomicsReport;
+  prior: SubscriptionEconomicsReport;
+  trend: SubscriptionEconomicsReport[];
+}
+
+/** Owner-only aggregate revenue reconciliation. Other users get 404. */
+export const billingEconomicsService = {
+  getDashboard: (months = 6) =>
+    apiClient.get<SubscriptionEconomicsDashboard>("/billing/economics", { params: { months } }),
+  backfill: () =>
+    apiClient.post<{ subscriptionStates: number; paidInvoices: number; refunds: number }>("/billing/economics/backfill"),
+};

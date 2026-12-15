@@ -54,7 +54,7 @@ A future server-side paid conversion implementation requires:
 | First paid subscription | A customer's first positive, paid subscription invoice (`invoice.paid`). |
 | Renewal | Any later positive, paid subscription invoice for that customer, including proration charges. |
 | Trial start | A subscription entering its trial. Zero-amount trial invoices are not recorded and never count as paid. |
-| Refund | A separate negative cash movement. It never removes or rewrites the paid invoice. Refund events are not ingested yet (#655). |
+| Refund | A separate negative cash movement (`refund.created`). It never removes or rewrites the paid invoice. Recorded in the Stripe billing ledger (#655), never in GA4. |
 | Failed or unpaid invoice | Not paid. It counts only if Stripe later reports the same invoice as paid. |
 | Cancellation | A subscription, including a trial, that Stripe reports as ended (`customer.subscription.deleted`). Scheduling a cancellation is not a cancellation. |
 

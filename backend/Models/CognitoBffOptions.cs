@@ -18,4 +18,10 @@ public sealed class CognitoBffOptions
     public string SessionKmsKeyId { get; set; } = string.Empty;
     public int IdleMinutes { get; set; } = 30;
     public int AbsoluteHours { get; set; } = 8;
+
+    /// <summary>True when sign-in through the BFF can actually start in this deployment.</summary>
+    public bool IsReady => Enabled
+        && !string.IsNullOrWhiteSpace(Issuer) && !string.IsNullOrWhiteSpace(ClientId)
+        && !string.IsNullOrWhiteSpace(ClientSecret) && !string.IsNullOrWhiteSpace(Domain)
+        && !string.IsNullOrWhiteSpace(ResourceIdentifier) && !string.IsNullOrWhiteSpace(RedirectUri);
 }
