@@ -103,7 +103,10 @@ jobs:
           node --test .github/scripts/tests/ecr-image-retention-workflow.test.cjs
 
       - name: Test Terraform audit maintenance policy
-        run: node --test .github/scripts/tests/terraform-readonly-audit.test.cjs
+        run: >-
+          node --test
+          .github/scripts/tests/terraform-readonly-audit.test.cjs
+          .github/scripts/tests/terraform-readonly-dev-isolated.test.cjs
 
       - name: Test promotion command contract
         run: >-

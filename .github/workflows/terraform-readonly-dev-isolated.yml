@@ -1,0 +1,211 @@
+name: Terraform read-only isolated Dev foundation plan
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      vpc_cidr:
+        description: Reviewed private RFC1918 /24 candidate
+        required: true
+        type: string
+      ami_id:
+        description: Reviewed x86_64 AMI ID candidate
+        required: true
+        type: string
+      instance_type:
+        description: Reviewed Dev capacity candidate
+        required: true
+        default: t3.medium
+        type: choice
+        options:
+          - t3.small
+          - t3.medium
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  isolated-dev-foundation-plan:
+    if: github.repository == 'moojjoo/recruiterreply' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha
+    runs-on: ubuntu-24.04
+    environment: terraform-readonly-audit
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: infra/aws/terraform/envs/dev-isolated
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify immutable trusted dispatch
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "moojjoo/recruiterreply"
+          test "$GITHUB_REF" = "refs/heads/main"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: '1.14.3'
+          terraform_wrapper: false
+
+      - name: Validate formatting and local configuration
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
+          terraform test -no-color
+
+      - name: Validate reviewed foundation inputs
+        env:
+          VPC_CIDR: ${{ inputs.vpc_cidr }}
+          AMI_ID: ${{ inputs.ami_id }}
+          INSTANCE_TYPE: ${{ inputs.instance_type }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import ipaddress
+          import os
+
+          cidr = os.environ["VPC_CIDR"]
+          network = ipaddress.IPv4Network(cidr)
+          if str(network) != cidr or network.prefixlen != 24 or not any(
+              network.subnet_of(ipaddress.IPv4Network(block))
+              for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+          ):
+              raise SystemExit("Expected a canonical RFC1918 /24")
+          PYTHON
+          [[ "$AMI_ID" =~ ^ami-[0-9a-f]{17}$ ]]
+          case "$INSTANCE_TYPE" in
+            t3.small|t3.medium) ;;
+            *) echo "::error::Unsupported instance type"; exit 1 ;;
+          esac
+          umask 077
+          jq -n \
+            --arg vpc_cidr "$VPC_CIDR" \
+            --arg ami_id "$AMI_ID" \
+            --arg instance_type "$INSTANCE_TYPE" \
+            '{foundation: {vpc_cidr: $vpc_cidr, ami_id: $ami_id, instance_type: $instance_type}}' \
+            > "$RUNNER_TEMP/dev-isolated.tfvars.json"
+          jq -e \
+            --arg vpc_cidr "$VPC_CIDR" \
+            --arg ami_id "$AMI_ID" \
+            --arg instance_type "$INSTANCE_TYPE" \
+            'keys == ["foundation"]
+             and .foundation == {vpc_cidr: $vpc_cidr, ami_id: $ami_id, instance_type: $instance_type}' \
+            "$RUNNER_TEMP/dev-isolated.tfvars.json" > /dev/null
+
+      - name: Validate audit role before authentication
+        env:
+          AUDIT_ROLE_ARN: ${{ vars.TERRAFORM_AUDIT_ROLE_ARN }}
+        run: test "$AUDIT_ROLE_ARN" = "arn:aws:iam::178522450316:role/recruiterreply-terraform-audit-role"
+
+      - name: Authenticate read-only AWS audit role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-region: us-east-1
+          role-to-assume: ${{ vars.TERRAFORM_AUDIT_ROLE_ARN }}
+          role-session-name: isolated-dev-foundation-plan-${{ github.run_id }}
+          allowed-account-ids: '178522450316'
+          inline-session-policy: >-
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucket",
+                  "Resource": "arn:aws:s3:::recruiterreply-terraform-state-178522450316",
+                  "Condition": {"StringLike": {"s3:prefix": "recruiterreply/isolated-dev/*"}}
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": "arn:aws:s3:::recruiterreply-terraform-state-178522450316/recruiterreply/isolated-dev/foundation.tfstate"
+                }
+              ]
+            }
+
+      - name: Verify bucket owner and unused isolated state prefix
+        run: |
+          set -euo pipefail
+          count="$(aws s3api list-objects-v2 \
+            --bucket recruiterreply-terraform-state-178522450316 \
+            --expected-bucket-owner 178522450316 \
+            --prefix recruiterreply/isolated-dev/ --max-keys 1 --no-paginate \
+            --query KeyCount --output text)"
+          test "$count" = 0
+
+      - name: Initialize isolated remote state without migration
+        run: >-
+          terraform init -input=false -lockfile=readonly -migrate-state=false
+          -backend-config=workspace_key_prefix=recruiterreply/isolated-dev/workspaces
+
+      - name: Verify exact create-only isolated foundation plan
+        env:
+          VPC_CIDR: ${{ inputs.vpc_cidr }}
+          AMI_ID: ${{ inputs.ami_id }}
+          INSTANCE_TYPE: ${{ inputs.instance_type }}
+        run: |
+          set -euo pipefail
+          umask 077
+          plan_file="$RUNNER_TEMP/dev-isolated.tfplan"
+          plan_log="$RUNNER_TEMP/dev-isolated-plan.log"
+          set +e
+          terraform plan -input=false -lock=false -detailed-exitcode -no-color \
+            -var-file="$RUNNER_TEMP/dev-isolated.tfvars.json" \
+            -out="$plan_file" > "$plan_log" 2>&1
+          plan_code=$?
+          set -e
+          if [ "$plan_code" -ne 2 ]; then
+            echo "Terraform plan exit code: $plan_code"
+            echo "::error::Expected a non-empty create-only plan; no apply was performed."
+            exit 1
+          fi
+
+          expected='["aws_ebs_volume.dev_data[0]","aws_instance.dev[0]","aws_security_group.dev[0]","aws_subnet.dev[0]","aws_volume_attachment.dev_data[0]","aws_vpc.dev[0]"]'
+          if ! summary="$(terraform show -json "$plan_file" 2>> "$plan_log" | jq -er --argjson expected "$expected" '
+            if .complete != true or .applyable != true or .errored != false
+              or (.resource_drift | length) != 0 or (.deferred_changes | length) != 0
+              or (.output_changes | length) != 0 or (.action_invocations | length) != 0
+              or any(.checks[]?; .status != "pass")
+              or (.resource_changes | map(.address) | sort) != ($expected | sort)
+              or any(.resource_changes[];
+                .mode != "managed" or .change.actions != ["create"] or .change.before != null
+                or .change.importing != null or .previous_address != null)
+            then error("Expected only six isolated foundation creates")
+            else $expected[] | "- \(.): create"
+            end
+          ' 2>> "$plan_log")"; then
+            echo "::error::Unable to verify a complete plan with exactly six isolated Dev creates."
+            exit 1
+          fi
+          {
+            echo "### Isolated Dev foundation create-only plan"
+            echo "- Reviewed commit: $GITHUB_SHA"
+            echo "- Candidate VPC: $VPC_CIDR"
+            echo "- Candidate AMI: $AMI_ID"
+            echo "- Candidate instance type: $INSTANCE_TYPE"
+            echo "$summary"
+            echo "- Remote state migration: disabled"
+            echo "- State lock: disabled for this read-only plan"
+            echo "- Terraform apply: not run"
+            echo "- Raw plan/state/credentials: not published"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary audit material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/dev-isolated.tfvars.json" \
+            "$RUNNER_TEMP/dev-isolated.tfplan" \
+            "$RUNNER_TEMP/dev-isolated-plan.log"
