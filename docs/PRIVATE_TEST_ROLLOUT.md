@@ -1,5 +1,10 @@
 # Private Test rollout and verification (#421, #424)
 
+> **Retired (#831).** Test is no longer a release environment: releases go
+> straight from Dev to Production (#800), and `promote-test.yml` and
+> `private-test-smoke.cjs` were removed. This page is kept as history until the
+> remaining Test infrastructure is separately approved for removal.
+
 Test uses its own Cognito pool, mandatory email MFA, signing keys, replay table,
 versioned Lambda@Edge function and CloudFront distribution. The shared EC2 host
 continues to run separate Dev, Test and Production containers and databases.

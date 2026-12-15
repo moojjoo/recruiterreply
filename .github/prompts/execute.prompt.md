@@ -40,10 +40,10 @@ The user reviews changes in the deployed **dev environment**, not by manually re
 - A project-capable `PROJECTS_WRITE_TOKEN` repository secret must have permission to edit the owner's GitHub Project and repository issues. If missing, report reconciliation as skipped; never claim completion.
 - Report the reconciliation job result separately from the Dev deployment result. Do not claim project Status Done until verified.
 
-## 5. TEST and PROD are separate
-- `.github/workflows/promote-test.yml` promotes a validated commit SHA to `test` by manual `workflow_dispatch`.
-- `.github/workflows/promote-prod.yml` promotes a SHA already verified on test to `prod` by manual `workflow_dispatch`.
-- Do **not** automatically dispatch test or prod promotions. Ask for explicit environment-specific approval, confirm the exact SHA and successful prerequisite verification, and use only these existing workflows.
+## 5. PROD is separate
+- The Test environment is retired. Releases go straight from Dev to Production.
+- `.github/workflows/promote-prod.yml` promotes the latest Dev release that passed exact-release Dev acceptance to `prod` by manual `workflow_dispatch`.
+- Do **not** automatically dispatch prod promotions. Ask for explicit environment-specific approval, confirm the exact SHA and successful prerequisite verification, and use only these existing workflows.
 - Respect GitHub environment approvals and protection rules.
 
 ## Safety and execution rules

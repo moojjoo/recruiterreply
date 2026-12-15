@@ -14,7 +14,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `consent-audit-integration.yml` | Pull request, manual dispatch | Retain | Recent successful pull-request runs |
 | `dev-issue-reconciliation-report.yml` | Schedule, manual dispatch | Retain | Scheduled read-only reconciliation reports |
 | `ecr-image-retention.yml` | Manual dispatch | Retain | Backend ECR retention operation |
-| `dispatch-lower-acceptance.yml` | Reusable workflow caller | Retain | Starts Dev/Test browser acceptance; the only promotion step with `actions: write` |
+| `dispatch-lower-acceptance.yml` | Reusable workflow caller | Retain | Starts Dev browser acceptance; the only promotion step with `actions: write` |
 | `email-forwarding.yml` | Pull request, manual dispatch | Retain | Plan/apply/acceptance workflow with protected inputs |
 | `execute-pr-automation.yml` | Review, comment, workflow run | Retain | Protected merge and Dev execution automation; workflow token uses required repository Contents write permission |
 | `frontend-seo.yml` | Pull request, manual dispatch | Retain | Frontend SEO validation |
@@ -26,8 +26,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `pr-readiness-tests.yml` | Push, pull request, manual dispatch | Retain | Required PR readiness contract tests |
 | `private-environment-lockdown.yml` | Push, pull request, manual dispatch | Retain | Private environment guard |
 | `promote-prod.yml` | Manual dispatch | Retain | Explicit Dev → Production promotion boundary; gated on exact-release Dev acceptance (#800) |
-| `promote-test.yml` | Manual dispatch | Retire with Test (#831) | No longer a Production release gate |
-| `promote.yml` | Reusable workflow caller | Retain | Called by Dev, Test, and Production promotion paths |
+| `promote.yml` | Reusable workflow caller | Retain | Called by Dev and Production promotion paths |
 | `reconcile-dev-acceptance.yml` | Issue label event | Retain | Explicit retry path for verified Dev acceptance |
 | `rollback-prod.yml` | Manual dispatch | Retain | Guarded application rollback path |
 | `terraform-readonly-audit.yml` | Manual dispatch | Retain | Protected read-only Terraform audit |
@@ -39,8 +38,8 @@ The two files shown in the historical generated reports were not repository work
 
 ## Dependency checks
 
-- `promote.yml` is referenced by `build.yml`, `promote-test.yml`, `promote-prod.yml`, and `rollback-prod.yml`.
-- `dispatch-lower-acceptance.yml` is referenced by `build.yml` and `promote-test.yml`.
+- `promote.yml` is referenced by `build.yml`, `promote-prod.yml`, and `rollback-prod.yml`.
+- `dispatch-lower-acceptance.yml` is referenced by `build.yml` only. `promote-test.yml` was removed when Test was retired (#831).
 - A caller must grant every permission a reusable workflow requests, including those of jobs whose `if` is false. Otherwise GitHub rejects the run at startup. `reusable-workflow-permissions.test.cjs` checks this for every caller.
 - The active workflow names and required checks are referenced by repository documentation and contract tests.
 - Recent Actions history confirms use of the CI, security, SEO, reconciliation, promotion, rollback, retention, and audit paths.

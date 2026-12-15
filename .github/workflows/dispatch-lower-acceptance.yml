@@ -30,9 +30,9 @@ jobs:
     timeout-minutes: 5
     steps:
       # Dev no-op promotions must not validate an image that was built but never
-      # deployed. Keep the existing Test dispatch behavior outside this Dev fix.
+      # deployed. Test is retired (#831), so only Dev is dispatched.
       - name: Dispatch authenticated lower-environment validation
-        if: inputs.environment == 'test' || (inputs.environment == 'dev' && inputs.already_deployed == 'false')
+        if: inputs.environment == 'dev' && inputs.already_deployed == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: ${{ inputs.environment }}

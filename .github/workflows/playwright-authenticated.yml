@@ -9,7 +9,6 @@ on:
         type: choice
         options:
           - dev
-          - test
       base_url:
         description: Optional deployed URL override
         required: false
