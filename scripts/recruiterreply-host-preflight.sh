@@ -43,11 +43,17 @@ awk -v measured_load_per_cpu="$load_per_cpu" -v limit="$MAX_LOAD_PER_CPU" 'BEGIN
 
 # Compose config is read-only. The exact target service is checked so a caller
 # cannot accidentally turn this preflight into a cross-environment operation.
-sudo docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --services >/tmp/recruiterreply-compose-services
-grep -Fxq "$TARGET_SERVICE" /tmp/recruiterreply-compose-services || fail "compose file has no $TARGET_SERVICE service"
-grep -Fxq postgres /tmp/recruiterreply-compose-services || fail "compose file has no shared postgres service"
+services="$(sudo docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --services)"
+grep -Fxq "$TARGET_SERVICE" <<< "$services" || fail "compose file has no $TARGET_SERVICE service"
+grep -Fxq postgres <<< "$services" || fail "compose file has no shared postgres service"
 
 grep -q "^${IMAGE_VARIABLE}=" "$ENV_FILE" || fail "missing ${IMAGE_VARIABLE} in $ENV_FILE"
 grep -q "Database=${DATABASE_NAME}[;& ]" "$COMPOSE_FILE" || fail "compose database target mismatch for $ENVIRONMENT"
+
+if [[ "$ENVIRONMENT" == dev ]]; then
+  health="$(sudo docker inspect --type container --format '{{.State.Status}}:{{.State.Health.Status}}' recruiterreply-postgres)" ||
+    fail "cannot inspect the shared database"
+  [[ "$health" == running:healthy ]] || fail "shared database is not healthy; Dev cannot start or recreate it"
+fi
 
 echo "HOST_PREFLIGHT_OK environment=$ENVIRONMENT service=$TARGET_SERVICE disk_used_percent=$used_percent available_memory_mb=$((available_memory_kb / 1024)) load_per_cpu=$load_per_cpu"
