@@ -63,3 +63,41 @@ test('any conflicting or cross-repository closing keyword fails closed', () => {
     assert.equal(issueNumberFromPullRequest({head, body}), null, body);
   }
 });
+
+const {executeDevOptIn} = require('./pr-issue-linking.cjs');
+const repository = 'moojjoo/recruiterreply';
+test('one same-repository closing link opts a PR into execute-dev (#807)', () => {
+  for (const verb of ['Closes', 'Fixes', 'Resolves']) {
+    const pr = {head:{ref:'docs/805-wcag-review-rule'}, body:`${verb} #805.`};
+    assert.equal(executeDevOptIn(pr, repository), true, verb);
+    assert.equal(issueNumberFromPullRequest(pr, repository), 805, verb);
+  }
+});
+test('same-repository full references and issue URLs count as the issue link (#807)', () => {
+  for (const body of ['Closes moojjoo/recruiterreply#805', 'Fixes https://github.com/moojjoo/recruiterreply/issues/805.',
+    'Resolves MOOJJOO/RecruiterReply#805\n/execute 805']) {
+    assert.equal(issueNumberFromPullRequest({head:{ref:'docs/x'}, body}, repository), 805, body);
+    assert.equal(executeDevOptIn({head:{ref:'docs/x'}, body}, repository), true, body);
+  }
+  // Without the repository, and for other repositories or pull URLs, full references still fail closed.
+  assert.equal(issueNumberFromPullRequest({body:'Closes moojjoo/recruiterreply#805'}), null);
+  for (const body of ['Closes moojjoo/recruiterreply-fork#805', 'Fixes https://github.com/moojjoo/recruiterreply/pull/805',
+    'Fixes https://github.com/other/recruiterreply/issues/805', 'Closes #805\nFixes moojjoo/other#805']) {
+    assert.equal(issueNumberFromPullRequest({head:{ref:'docs/x'}, body}, repository), null, body);
+    assert.equal(executeDevOptIn({head:{ref:'docs/x'}, body}, repository), false, body);
+  }
+});
+test('existing branch and /execute opt-ins are retained, even when routing conflicts (#807)', () => {
+  assert.equal(executeDevOptIn({head:{ref:'feature/807-x'}, body:''}, repository), true);
+  assert.equal(executeDevOptIn({head:{ref:'execute/807-x'}, body:''}, repository), true);
+  assert.equal(executeDevOptIn({head:{ref:'work'}, body:'/execute 807'}, repository), true);
+  const conflicting = {head:{ref:'fix/807-x'}, body:'Closes #806'};
+  assert.equal(executeDevOptIn(conflicting, repository), true);
+  assert.equal(issueNumberFromPullRequest(conflicting, repository), null);
+});
+test('conflicting, quoted or absent closing links do not opt in (#807)', () => {
+  for (const body of ['', 'Closes #805, #806', 'Fixes #805\nResolves #806', '> Closes #805', '```\nCloses #805\n```',
+    '`Closes #805`', 'Closes other/project#805', 'This fixes a flaky docs check.', 'Closes #0']) {
+    assert.equal(executeDevOptIn({head:{ref:'docs/x'}, body}, repository), false, body);
+  }
+});

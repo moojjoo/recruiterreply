@@ -86,3 +86,12 @@ test('publishes a stable native readiness check without automation-ready labels'
   assert.match(workflow, /checks\.update/);
   assert.doesNotMatch(workflow, /automation-ready/);
 });
+
+test('closing links opt in through the shared tested helper, with the repository scope (#807)', () => {
+  assert.match(workflow, /const managed = executeDevOptIn\(full, `\$\{owner\}\/\$\{repo\}`\)/);
+  assert.match(workflow, /issueNumberFromPullRequest\(full, `\$\{owner\}\/\$\{repo\}`\)/);
+  assert.doesNotMatch(workflow, /does not opt a PR into execute-dev/);
+  const optIn = workflow.indexOf('executeDevOptIn(full');
+  const label = workflow.indexOf("labels: ['execute-dev']");
+  assert.ok(optIn >= 0 && label > optIn);
+});

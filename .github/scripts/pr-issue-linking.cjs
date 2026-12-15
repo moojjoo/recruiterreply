@@ -18,10 +18,26 @@ function issueRoutingText(body) {
   }).join('\n');
 }
 
-function issueNumberFromPullRequest(pr) {
+const MANAGED_BRANCH = /^(?:feature|fix|bugfix|execute)\/(\d+)(?:-|$)/i;
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Rewrite same-repository full references (owner/repo#12 and issue URLs) to #12,
+// so they are treated like short links. Other repositories still fail closed.
+function normalizeSameRepositoryReferences(body, repository) {
+  if (typeof repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repository)) return body;
+  const repo = escapeRegExp(repository);
+  return body
+    .replace(new RegExp(`(^|[\\s(])https://github\\.com/${repo}/issues/(\\d+)(?=[\\s.,;:!?)]|$)`, 'gim'), '$1#$2')
+    .replace(new RegExp(`(^|[\\s(])${repo}#(\\d+)\\b`, 'gim'), '$1#$2');
+}
+
+function issueNumberFromPullRequest(pr, repository) {
   const branch = pr.head?.ref || '';
-  const branchMatch = branch.match(/^(?:feature|fix|bugfix|execute)\/(\d+)(?:-|$)/i);
-  const body = issueRoutingText(pr.body);
+  const branchMatch = branch.match(MANAGED_BRANCH);
+  const body = normalizeSameRepositoryReferences(issueRoutingText(pr.body), repository);
   const ids = new Set(branchMatch ? [branchMatch[1]] : []);
   for (const match of body.matchAll(/(?:^|\s)\/execute[ \t]+(\d+)\b/gi)) ids.add(match[1]);
   for (const line of body.split('\n')) {
@@ -43,6 +59,16 @@ function issueNumberFromPullRequest(pr) {
   if (ids.size !== 1) return null;
   const id = Number([...ids][0]);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// A PR opts into execute-dev through a managed branch name, an /execute line, or
+// exactly one same-repository closing link. Ambiguous routing never opts in.
+function executeDevOptIn(pr, repository) {
+  const body = issueRoutingText(pr.body);
+  // Explicit opt-ins stay managed even when routing conflicts, so the PR gets a
+  // blocked status explaining the ambiguity instead of being silently ignored.
+  const explicit = MANAGED_BRANCH.test(pr.head?.ref || '') || /(?:^|\s)\/execute[ \t]+\d+\b/i.test(body);
+  return explicit || issueNumberFromPullRequest(pr, repository) !== null;
 }
 
 function linkedIssueNumbers(body = '') {
@@ -79,4 +105,4 @@ function ensureIssueLink(body, issueNumber) {
   return `${text}\n\n## Issue linking\n${relation}\n`;
 }
 
-module.exports = {issueNumberFromPullRequest, linkedIssueNumbers, acceptanceChecklistComplete, postMergeValidationComplete, ensureIssueLink};
+module.exports = {issueNumberFromPullRequest, executeDevOptIn, linkedIssueNumbers, acceptanceChecklistComplete, postMergeValidationComplete, ensureIssueLink};

@@ -3,7 +3,7 @@
 // Pure policy. PR metadata is untrusted; no code from a PR is executed here.
 // Runbooks and design notes for sensitive areas guide agents and operators, so
 // they keep owner review even though they are Markdown.
-const sensitiveDocument = /(?:^|[\/_.-])(?:auth\w*|security|secrets?|iam|cognito|password\w*|mfa|billing|payments?|stripe|subscriptions?|webhooks?|deploy\w*|release\w*|rollout|promotion|prod|production|migrations?|infra\w*|terraform|ec2|cloudfront|ses|lockdown|policy|policies|rollback)(?=[\/_.-]|$)/i;
+const sensitiveDocument = /(?:^|[\/_.-])(?:auth\w*|security|secrets?|iam|cognito|password\w*|mfa|billing|payments?|stripe|subscriptions?|webhooks?|deploy\w*|release\w*|rollout|promotion|prod|production|migrations?|infra\w*|terraform|ec2|cloudfront|ses|lockdown|policy|policies|rollback|agents?|claude|gemini|copilot|cursor|codex|instructions?|prompts?|skills?|workflows?|rulesets?|governance|compliance|privacy|legal|terms|licen[cs]e|identity|consent|dependabot|automerge|codeql|docker|retention|cmd|commands?|conduct)(?=[\/_.-]|$)/i;
 
 function classifyRisk(files) {
   if (!Array.isArray(files) || !files.length) return 'high';
@@ -20,7 +20,10 @@ function classifyRisk(files) {
     const sensitive = /(^|\/)(\.github|infra|infrastructure|terraform|migrations|secrets|iam|auth|security|payments?|billing|stripe|webhooks?|deploy|release|scripts)(\/|$)|(^|\/)(Dockerfile|docker-compose[^/]*|package(?:-lock)?\.json|.*\.tf(?:vars)?|.*\.ya?ml|.*\.csproj|.*\.sln|.*\.props|.*\.targets|.*\.env[^/]*)$/i;
     if (sensitive.test(f) || policyDocument.test(f)) return 'high';
     if (/\.md$/i.test(f) && sensitiveDocument.test(f)) return 'high';
-    if (/^(docs\/[a-zA-Z0-9_./-]+\.md|(?:README|CHANGELOG|SETUP_GUIDE)\.md|frontend\/src\/[a-zA-Z0-9_./-]+\.(?:css|scss))$/.test(f)) continue;
+    // Ordinary Markdown anywhere in the tree is low risk. Hidden directories
+    // (.agents, .claude, .factory, ...) hold agent and factory instructions.
+    if (/\.md$/i.test(f) && /(^|\/)\./.test(f)) return 'high';
+    if (/^([a-zA-Z0-9_./-]+\.md|frontend\/src\/[a-zA-Z0-9_./-]+\.(?:css|scss))$/.test(f)) continue;
     if (/^(frontend\/src\/[a-zA-Z0-9_./-]+\.(?:jsx?|tsx?)|frontend\/tests?\/[a-zA-Z0-9_./-]+\.(?:jsx?|tsx?)|backend\/[a-zA-Z0-9_./-]+\.(?:cs|csx))$/.test(f) &&
         !/(^|\/)(auth|security|payments?|billing|stripe|webhooks?|config|middleware|startup|program|identity|secrets)(\/|\.|$)/i.test(f)) {
       tier = 'medium';
