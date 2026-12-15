@@ -24,6 +24,10 @@ Add login with Google, GitHub, LinkedIn, and Facebook to the existing authentica
 
 ## Google OAuth configuration by environment
 
+This section describes the legacy Google JWT flow. Its routes return 410 wherever the
+Cognito BFF is ready, which includes Dev. For those environments, see
+[Google sign-in through Cognito](GOOGLE_COGNITO_LOGIN.md).
+
 The backend requires `Google:ClientId`, `Google:ClientSecret`, and
 `Google:RedirectUri`; the callback also requires `Frontend:BaseUrl`. In deployed
 environments, `Google:ClientId` and `Google:ClientSecret` are supplied by the

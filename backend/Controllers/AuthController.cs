@@ -121,7 +121,7 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public IActionResult GoogleStart()
     {
-        if (!IsLegacyAuthEnabled()) return StatusCode(StatusCodes.Status410Gone, new { error = "Google JWT authentication has been retired." });
+        if (!IsLegacyGoogleAuthEnabled()) return StatusCode(StatusCodes.Status410Gone, new { error = "Google JWT authentication has been retired." });
         try
         {
             var redirectUrl = _googleAuthService.BuildAuthorizationUrl();
@@ -136,9 +136,9 @@ public class AuthController : ControllerBase
 
     [HttpGet("google/callback")]
     [AllowAnonymous]
-    public async Task<IActionResult> GoogleCallback([FromQuery] string code, CancellationToken ct, [FromQuery] string? error = null)
+    public async Task<IActionResult> GoogleCallback([FromQuery] string? code, CancellationToken ct, [FromQuery] string? error = null)
     {
-        if (!IsLegacyAuthEnabled()) return StatusCode(StatusCodes.Status410Gone, new { error = "Google JWT authentication has been retired." });
+        if (!IsLegacyGoogleAuthEnabled()) return StatusCode(StatusCodes.Status410Gone, new { error = "Google JWT authentication has been retired." });
         var frontendBase = GetFrontendBaseUrl();
         if (frontendBase is null)
         {
@@ -442,4 +442,9 @@ public class AuthController : ControllerBase
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(subject)))[..16];
 
     private bool IsLegacyAuthEnabled() => _configuration.GetValue("LegacyAuth:Enabled", true);
+
+    // The legacy Google flow returns an API token in a frontend URL. Once Google sign-in
+    // works through the Cognito BFF it stays retired, whatever LegacyAuth:Enabled says.
+    private bool IsLegacyGoogleAuthEnabled() => IsLegacyAuthEnabled()
+        && _configuration.GetSection("CognitoBff").Get<CognitoBffOptions>() is not { IsReady: true };
 }

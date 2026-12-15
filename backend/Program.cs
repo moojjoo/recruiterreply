@@ -72,8 +72,9 @@ DeploymentConfigurationOverrides.ApplyLegacyAuth(
     Environment.GetEnvironmentVariable("LEGACY_AUTH_ENABLED"));
 
 // Email/password and legacy Google authentication remain supported by default
-// in every environment. An environment may still explicitly opt into the
-// Cognito-only BFF path by setting LegacyAuth:Enabled to false.
+// in every environment. An environment opts into the Cognito-only BFF path by
+// setting LegacyAuth:Enabled to false, as Dev does. The legacy Google routes are
+// also retired wherever the BFF is ready; see AuthController.
 const bool legacyAuthEnabledByDefault = true;
 var legacyAuthEnabled = builder.Configuration.GetValue(
     "LegacyAuth:Enabled", legacyAuthEnabledByDefault);
