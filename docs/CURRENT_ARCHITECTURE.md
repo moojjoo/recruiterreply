@@ -19,6 +19,7 @@ This is a source-code inventory based on the `main` branch reviewed on 2026-10-0
 - Gmail OAuth, Gmail synchronization and background polling.
 - Recruiter triage via `RecruiterPipelineService`, `RecruiterPrefilter`, `CareerRulesEngine`; Gmail labeling and suggested drafts via `RecruiterActionService`.
 - Career Agent candidate profile API, off by default in every environment; see [CAREER_AGENT_PROOF_REVIEW.md](CAREER_AGENT_PROOF_REVIEW.md).
+- Support intake (`/support`, `/owner/support`, `/api/support/*`) with a draft-only agent and human review, off by default in every environment; see [support-agent/README.md](support-agent/README.md).
 
 ## Runtime and security
 

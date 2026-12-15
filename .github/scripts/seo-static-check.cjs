@@ -23,7 +23,7 @@ assert.equal(new Set(urls).size,urls.length,'sitemap duplicate URLs');
 const privateRoutes = new Set([
  'login', 'register', 'forgot-password', 'reset-password', 'dashboard',
  'profile', 'analyze', 'reply', 'compare', 'opportunities', 'career-profile',
- 'recruiter-inbox'
+ 'recruiter-inbox', 'support', 'owner'
 ]);
 for (const url of urls) {
  const u = new URL(url);

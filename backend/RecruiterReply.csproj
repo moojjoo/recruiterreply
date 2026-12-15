@@ -16,6 +16,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Versioned support knowledge snapshot (#656), shared with scripts/support-agent. -->
+    <Content Remove="Resources/support-knowledge.v1.json" />
+    <EmbeddedResource Include="Resources/support-knowledge.v1.json" LogicalName="RecruiterReply.SupportKnowledge.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="AWSSDK.SimpleEmailV2" Version="4.1.2" />
     <PackageReference Include="AWSSDK.SecretsManager" Version="4.1.1.5" />
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.1.0" />

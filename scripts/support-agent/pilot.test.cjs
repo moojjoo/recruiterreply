@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { draftSupportReply, summarizeFeedback, MAX_QUESTION_LENGTH } = require('./pilot.cjs');
 const { evaluate, evaluateAll } = require('./evaluate.cjs');
-const knowledge = require('../../docs/support-agent/knowledge.v1.json');
+const knowledge = require('../../backend/Resources/support-knowledge.v1.json');
 const evaluation = require('../../docs/support-agent/evaluation.v1.json');
 const holdout = require('../../docs/support-agent/holdout.v1.json');
 
