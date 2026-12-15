@@ -1,22 +1,22 @@
-# AWS Deployment Guide (Dev/Test/Prod on One EC2)
+# AWS Deployment Guide (Dev/Prod on One EC2)
+
+> **Test retired (#831, December 2026).** The Test container, database, frontend bucket, CloudFront distribution and `test.` / `api-test.` DNS records were removed. Releases go from Dev straight to Production via [Promote to Prod](../.github/workflows/promote-prod.yml); see [RELEASE_PROMOTION.md](RELEASE_PROMOTION.md). Test references below are historical.
 
 This setup matches the target architecture exactly:
 
 1. Domain: recruiterreply.com
 2. Frontend:
    1. dev.recruiterreply.com
-   2. test.recruiterreply.com
-   3. recruiterreply.com
+   2. recruiterreply.com
 3. API:
    1. api-dev.recruiterreply.com
-   2. api-test.recruiterreply.com
-   3. api.recruiterreply.com
+   2. api.recruiterreply.com
 4. Infrastructure:
    1. One EC2 instance (initially)
    2. One PostgreSQL container
-   3. Three backend containers (dev/test/prod)
-   4. Three S3 buckets
-   5. Three CloudFront distributions
+   3. Two backend containers (dev/prod)
+   4. Two S3 buckets
+   5. Two CloudFront distributions
 
 This is the lowest-cost AWS-first launch architecture with clean environment separation.
 
@@ -34,7 +34,7 @@ The following files now implement this architecture:
 
 ## 2) High-Level Flow
 
-For each environment (dev/test/prod):
+For each environment (dev/prod):
 
 1. GitHub Actions builds backend image locally and transfers it to EC2 over SSH
 2. GitHub Actions builds frontend and uploads to that environment's S3 bucket
@@ -49,11 +49,9 @@ For each environment (dev/test/prod):
 1. Hosted zone: recruiterreply.com in Route 53
 2. Records:
    1. dev.recruiterreply.com -> CloudFront DEV
-   2. test.recruiterreply.com -> CloudFront TEST
-   3. recruiterreply.com -> CloudFront PROD
-   4. api-dev.recruiterreply.com -> EC2 public IP or EIP
-   5. api-test.recruiterreply.com -> EC2 public IP or EIP
-   6. api.recruiterreply.com -> EC2 public IP or EIP
+   2. recruiterreply.com -> CloudFront PROD
+   3. api-dev.recruiterreply.com -> EC2 public IP or EIP
+   4. api.recruiterreply.com -> EC2 public IP or EIP
 
 ### 3.2 EC2
 
@@ -152,7 +150,7 @@ Validation checklist:
 
 1. S3 object URL returns AccessDenied (expected)
 2. CloudFront URL for same object returns 200
-3. Website domain (dev.recruiterreply.com, test.recruiterreply.com, recruiterreply.com) loads correctly
+3. Website domain (dev.recruiterreply.com, recruiterreply.com) loads correctly
 
 ## 4) EC2 Runtime Layout
 
@@ -195,15 +193,15 @@ cd /home/ubuntu/recruiterreply
 docker compose -f infra/aws/docker-compose.multi-env.yml up -d postgres
 ```
 
-Backends are started by GitHub Actions deploy workflows (dev/test/prod), which load and set the correct image tag per environment.
+Backends are started by GitHub Actions deploy workflows (dev/prod), which load and set the correct image tag per environment.
 
 Expected internal ports:
 
 1. backend-dev -> 127.0.0.1:5001
-2. backend-test -> 127.0.0.1:5002
+2. backend-test -> 127.0.0.1:5002 (retired, unused)
 3. backend-prod -> 127.0.0.1:5003
 
-## 6) Configure Nginx for 3 API Hostnames
+## 6) Configure Nginx for the API Hostnames
 
 ```bash
 sudo cp /home/ubuntu/recruiterreply/infra/aws/nginx-api-multi-env.conf /etc/nginx/sites-available/recruiterreply-api
@@ -215,7 +213,7 @@ sudo systemctl reload nginx
 Issue certificates:
 
 ```bash
-sudo certbot --nginx -d api-dev.recruiterreply.com -d api-test.recruiterreply.com -d api.recruiterreply.com
+sudo certbot --nginx -d api-dev.recruiterreply.com -d api.recruiterreply.com
 ```
 
 ## 7) GitHub Environments and Variables

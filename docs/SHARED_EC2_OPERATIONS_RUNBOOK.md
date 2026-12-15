@@ -1,19 +1,19 @@
 # Shared EC2 deployment safety and split criteria
 
-This runbook records the safety contract for the current one-host Dev/Test/Production topology. It is an operational guardrail and decision record; it does not provision infrastructure, change databases, or automatically split environments.
+This runbook records the safety contract for the current one-host Dev/Production topology. Test was retired in December 2026 (#831); its container and database were removed from the host. It is an operational guardrail and decision record; it does not provision infrastructure, change databases, or automatically split environments.
 
 ## Deployment contract
 
 - Every Docker Compose mutation on the shared host acquires `/tmp/recruiterreply-docker-deploy.lock` with a bounded wait. The promotion workflow and the manual environment helper use the same lock.
 - The promotion workflow checks the host before pulling an image, then targets exactly one `backend-{environment}` service. Compose may start the shared `postgres` dependency, but it never runs a broad `up`, `down`, prune, or cleanup operation.
 - The preflight is read-only and fails closed when the target environment, Compose service, image variable, database name, Docker daemon, disk, memory, or load check is invalid.
-- Image retention is policy-based and preview-only during normal promotion. Running and stopped container references and approved Dev/Test/Prod rollback SHAs remain protected. Deletion requires the separate manually approved retention workflow.
-- A failed Dev or Test operation must not restart, remove, or reconfigure the Production service. The environment-to-service, port, database, and log-stream mapping is covered by `tests/test_shared_ec2_safety.py`.
+- Image retention is policy-based and preview-only during normal promotion. Running and stopped container references and approved Dev/Prod rollback SHAs remain protected. Deletion requires the separate manually approved retention workflow.
+- A failed Dev operation must not restart, remove, or reconfigure the Production service. The environment-to-service, port, database, and log-stream mapping is covered by `tests/test_shared_ec2_safety.py`.
 
 | Environment | Compose service | Host health port | Database | Log stream |
 | --- | --- | ---: | --- | --- |
 | Dev | `backend-dev` | 5001 | `recruiterreply_dev` | `backend-dev` |
-| Test | `backend-test` | 5002 | `recruiterreply_test` | `backend-test` |
+| Test (retired, #831) | `backend-test` (unused) | 5002 | removed | — |
 | Production | `backend-prod` | 5003 | `recruiterreply_prod` | `backend-prod` |
 
 ## Preflight operating limits
