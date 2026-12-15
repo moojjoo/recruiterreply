@@ -34,8 +34,11 @@ locals {
     "us-east-1_bMcYQWq8U",
     "us-east-1_OUaaIhK6h",
   ]
-  terraform_audit_private_environments     = ["dev", "test"]
-  terraform_audit_bff_session_environments = ["dev", "test", "prod"]
+  # Existing Dev application pool (recruiterreply-dev-application), read for
+  # the targeted read-only plan only. Replacement requires updating this ID.
+  terraform_audit_dev_application_user_pool_id = "us-east-1_f4JkHbZt8"
+  terraform_audit_private_environments         = ["dev", "test"]
+  terraform_audit_bff_session_environments     = ["dev", "test", "prod"]
 }
 
 data "aws_kms_alias" "terraform_audit_bff_session" {
@@ -70,6 +73,20 @@ data "aws_iam_policy_document" "terraform_audit" {
     resources = [
       for id in local.terraform_audit_private_user_pool_ids :
       "arn:aws:cognito-idp:${var.aws_region}:${data.aws_caller_identity.current.account_id}:userpool/${id}"
+    ]
+  }
+  # The Dev application pool has confidential BFF clients (generate_secret=true),
+  # so the audit role reads only pool-level metadata here and never
+  # DescribeUserPoolClient. This is enough for the targeted Dev pool plan.
+  statement {
+    sid = "ReadDevApplicationUserPoolMetadata"
+    actions = [
+      "cognito-idp:DescribeUserPool",
+      "cognito-idp:GetUserPoolMfaConfig",
+      "cognito-idp:ListTagsForResource",
+    ]
+    resources = [
+      "arn:aws:cognito-idp:${var.aws_region}:${data.aws_caller_identity.current.account_id}:userpool/${local.terraform_audit_dev_application_user_pool_id}"
     ]
   }
   # AWS does not support resource-level scoping for DescribeUserPoolDomain.
