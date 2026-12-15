@@ -76,10 +76,16 @@ test.describe('deployed Dev authenticated smoke', () => {
 
   test('owner revenue report stays hidden from a regular account', async ({ devPage: page }) => {
     // Only configured owner accounts may read aggregate billing economics (#655).
-    // Open a Dev page first: getFromApi fetches a relative URL from the page.
-    await openDevPage(page, '/owner/revenue');
-    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+    // getFromApi fetches a relative URL, so open a Dev page first. The edge has no
+    // deep-link entry for /owner/revenue (it answers 404), so reach the route
+    // through the app's own router, as a signed-in user would.
+    await openDevPage(page, '/dashboard');
     expect((await getFromApi(page, '/api/billing/economics')).status).toBe(404);
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/owner/revenue');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   });
 
   test('API documentation loads', async ({ devPage: page }) => {
