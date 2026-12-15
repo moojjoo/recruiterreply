@@ -14,6 +14,92 @@ locals {
     "ALLOW_USER_SRP_AUTH",
     "ALLOW_REFRESH_TOKEN_AUTH",
   ] : null
+
+  # Keep the hosted authentication pages visually aligned with RecruiterReply's
+  # application theme. Cognito applies this document as a patch, so settings
+  # not listed here retain the service's accessible defaults.
+  managed_login_branding_settings = jsonencode({
+    categories = {
+      global = {
+        colorSchemeMode = "ADAPTIVE"
+        spacingDensity  = "REGULAR"
+      }
+      form = {
+        displayGraphics = true
+        location        = { horizontal = "CENTER", vertical = "CENTER" }
+      }
+    }
+    componentClasses = {
+      buttons = { borderRadius = 10 }
+      input = {
+        borderRadius = 10
+        lightMode = {
+          defaults = {
+            backgroundColor = "ffffffff"
+            borderColor     = "94a3b8ff"
+          }
+        }
+        darkMode = {
+          defaults = {
+            backgroundColor = "172235ff"
+            borderColor     = "64748bff"
+          }
+        }
+      }
+      link = {
+        lightMode = { defaults = { textColor = "2563ebff" }, hover = { textColor = "1d4ed8ff" } }
+        darkMode  = { defaults = { textColor = "93c5fdff" }, hover = { textColor = "bfdbfeff" } }
+      }
+    }
+    components = {
+      form = {
+        borderRadius = 16
+        lightMode = {
+          backgroundColor = "ffffffff"
+          borderColor     = "cbd5e1ff"
+        }
+        darkMode = {
+          backgroundColor = "172235ff"
+          borderColor     = "475569ff"
+        }
+        logo = {
+          enabled       = true
+          formInclusion = "IN"
+          location      = "CENTER"
+          position      = "TOP"
+        }
+      }
+      pageBackground = {
+        image = { enabled = true }
+        lightMode = { color = "f0f9ffff" }
+        darkMode  = { color = "0b1220ff" }
+      }
+      pageText = {
+        lightMode = {
+          bodyColor        = "334155ff"
+          descriptionColor = "475569ff"
+          headingColor     = "0f172aff"
+        }
+        darkMode = {
+          bodyColor        = "e2e8f0ff"
+          descriptionColor = "cbd5e1ff"
+          headingColor     = "f8fafcff"
+        }
+      }
+      primaryButton = {
+        lightMode = {
+          defaults = { backgroundColor = "2563ebff", textColor = "ffffffff" }
+          hover    = { backgroundColor = "1d4ed8ff", textColor = "ffffffff" }
+          active   = { backgroundColor = "1e40afff", textColor = "ffffffff" }
+        }
+        darkMode = {
+          defaults = { backgroundColor = "2563ebff", textColor = "ffffffff" }
+          hover    = { backgroundColor = "3b82f6ff", textColor = "ffffffff" }
+          active   = { backgroundColor = "1d4ed8ff", textColor = "ffffffff" }
+        }
+      }
+    }
+  })
 }
 
 resource "aws_cognito_resource_server" "api" {
@@ -81,7 +167,44 @@ resource "aws_cognito_managed_login_branding" "bff" {
 
   user_pool_id                = var.user_pool_id
   client_id                   = aws_cognito_user_pool_client.bff.id
-  use_cognito_provided_values = true
+  settings                    = local.managed_login_branding_settings
+
+  # The same compact mark is used in both display modes. It is sourced from
+  # the checked-in application asset so branding changes remain reviewable.
+  asset {
+    bytes      = filebase64("${path.root}/../../../../frontend/public/recruiterreply-mark.svg")
+    category   = "FORM_LOGO"
+    color_mode = "LIGHT"
+    extension  = "SVG"
+  }
+
+  asset {
+    bytes      = filebase64("${path.root}/../../../../frontend/public/recruiterreply-mark.svg")
+    category   = "FORM_LOGO"
+    color_mode = "DARK"
+    extension  = "SVG"
+  }
+
+  asset {
+    bytes      = filebase64("${path.root}/../../../../frontend/public/recruiterreply-mark.svg")
+    category   = "FAVICON_SVG"
+    color_mode = "LIGHT"
+    extension  = "SVG"
+  }
+
+  asset {
+    bytes      = filebase64("${path.root}/../../../../frontend/public/recruiterreply-auth-background.svg")
+    category   = "PAGE_BACKGROUND"
+    color_mode = "LIGHT"
+    extension  = "SVG"
+  }
+
+  asset {
+    bytes      = filebase64("${path.root}/../../../../frontend/public/recruiterreply-auth-background-dark.svg")
+    category   = "PAGE_BACKGROUND"
+    color_mode = "DARK"
+    extension  = "SVG"
+  }
 }
 
 resource "aws_cognito_user_pool_client" "ci" {
