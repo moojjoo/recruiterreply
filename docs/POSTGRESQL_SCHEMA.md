@@ -1,6 +1,6 @@
 # RecruiterReply PostgreSQL schema
-Source-derived view of current main, checked 2026-12-13. Not a live database introspection.
-18 application tables; 19 declared foreign-key relationships. Selected columns only.
+Source-derived view of current main, checked 2026-12-14 (Eastern). Not a live database introspection.
+18 EF-mapped application tables and 19 declared foreign-key relationships. The two migration-only billing and AI usage tables below are outside the EF snapshot. Selected columns only.
 
 ```mermaid
 erDiagram
@@ -38,9 +38,11 @@ erDiagram
     user_identities {
         uuid id PK
         uuid user_id FK
-        string provider "unique with subject AND with user_id"
+        string provider "unique with subject"
         string subject
         string email
+        string method "nullable"
+        timestamptz revoked_at "nullable"
     }
     organization_members {
         uuid organization_id PK,FK
@@ -66,10 +68,11 @@ erDiagram
 ```
 
 ## Evidence
-- [EF model](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Data/RecruiterReplyDbContext.cs)
-- [Migration snapshot](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Migrations/RecruiterReplyDbContextModelSnapshot.cs)
-- Pinned snapshot blob: 6fb7c97062d29a8c66d9343b446626286e01c974. It predates `career_agent_profiles` (#793), which is in snapshot blob 74e4bf9ac4e5e2cfc4b14b07e090f690b36547e4.
-- [BFF session storage](https://github.com/moojjoo/recruiterreply/blob/0a320426862cbaafb1ccb51e79b4a5b2c123ca97/backend/Services/BffSessionStore.cs): DynamoDB, not PostgreSQL.
+- [EF model](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Data/RecruiterReplyDbContext.cs)
+- [Migration snapshot](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/RecruiterReplyDbContextModelSnapshot.cs)
+- Pinned snapshot blob: 11332d078a87468afc5447e6218b69cb4cf368fe.
+- [Identity credential methods migration](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214193457_AddIdentityCredentialMethods.cs)
+- [BFF session storage](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Services/BffSessionStore.cs): DynamoDB, not PostgreSQL.
 
 ## Reading the diagram
 Every modeled FK uses cascade delete. Required parent is exactly one; its children can be zero or more.
@@ -84,17 +87,25 @@ No FK connects comparison_items to opportunities or recruiter_threads to gmail_c
 ## Key constraints
 - users.email unique (ordinary string index, not proof of case-insensitive identity semantics).
 - users(auth_provider, provider_user_id) unique; stripe_customer_id unique.
-- user_identities(provider, subject) unique AND (user_id, provider) unique: one identity per provider per user.
+- `user_identities(provider, subject)` remains unique, including revoked rows.
+- Active identities with a null `method` are unique on `(user_id, provider)`. Active identities with a non-null `method` are unique on `(user_id, provider, method)`. Both partial indexes exclude rows with a non-null `revoked_at`.
 - usage_records(user_id, feature, period_start) unique.
 - recruiter_threads(user_id, gmail_thread_id) unique.
 - recruiter_emails(user_id, gmail_message_id) unique.
 - message_analyses competitiveness_score checked between 1 and 10.
 
+## Tables created by SQL migrations outside the EF snapshot
+
+| Table | Selected fields and constraints |
+| --- | --- |
+| [`stripe_billing_events`](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214200000_AddStripeBillingEvents.cs) | `stripe_event_id` is the primary key. A partial unique index on `(fact_type, object_id)` applies to paid invoices and refunds. No declared foreign keys. |
+| [`ai_usage_costs`](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214210000_AddAiUsageCosts.cs) | `id` is the primary key. Records usage and costs by model and feature; nullable `user_id` has no declared foreign key. |
+
 ## Scope caveats
 This document describes the code model, not a verified deployed database. No live schema metadata or customer rows were read.
 No customer rows, credentials or tokens were accessed. EF migration-history metadata table is omitted.
-Local-only identity_link_* and identity_session_fences experiments are NOT part of this current-main diagram.
-Billing/subscription fields are on users; there is no separate subscription/payments table in this EF model.
+Unmerged experiments are outside the scope of this diagram.
+Current subscription fields remain on `users` in the EF model. The migration-only ledger records billing facts separately.
 
 
 ## Maintaining this diagram
@@ -110,4 +121,4 @@ Update this file **in the same pull request** whenever entities, EF mappings, mi
 - [ ] Keep experimental/unmerged models out of the current diagram. Do not label it live unless read-only catalog metadata was actually checked for a named environment/release.
 - [ ] Record the diagram update or a reasoned “no diagram change” in every schema-changing PR.
 
-Current manual verification: the table/FK inventory and nullable/unique constraints were compared with both model and snapshot, then independently reviewed. No live DB test or automatic drift check is claimed. The historical [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) contains earlier design SQL and is not the current EF-model inventory.
+Current manual verification: the table/FK inventory and nullable/unique constraints were compared with both model and snapshot, with the migration-only tables checked against their SQL definitions. No live DB test or automatic drift check is claimed. The historical [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) contains earlier design SQL and is not the current EF-model inventory.
