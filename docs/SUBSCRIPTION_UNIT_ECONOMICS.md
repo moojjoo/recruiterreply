@@ -18,7 +18,7 @@ This document defines the reporting contract for issue #655. Stripe-authoritativ
 | Refunds | Verified Stripe refund amount created in the period, separately by currency. |
 | Failed-payment recovery | Failed subscription invoices later paid in the recovery window, divided by eligible failed subscription invoices, joined by invoice ID. |
 | AI cost/customer | Attributed model cost divided by eligible active customers, segmented by plan and currency, using model/token usage and a versioned price table. |
-| Contribution margin | Recognized revenue less refunds, Stripe fees, AI cost, and defined variable costs. If any component is unavailable, the result is unknown. |
+| Contribution margin | Reported on a cash basis: cash collected less tax included in those payments, refunds, Stripe processing fees, and AI cost. Annual prepayments count when collected. Refunds are subtracted gross of any tax they return, which slightly understates margin. If any component is unknown, the result is unknown. A recognized-revenue version needs revenue deferral and is not built. |
 | CAC | Eligible acquisition spend divided by newly acquired paying customers under a documented attribution window. |
 
 Cash collected is separate from contracted MRR/ARR. Different currencies are never summed without an explicit, versioned foreign-exchange policy.
@@ -67,17 +67,23 @@ Every OpenAI call records its billed tokens in `ai_usage_costs` (migration `2026
 - Reporting: costs are summed per UTC month and plan, then rounded to cents. The month in which capture began is left out, so it shows as unknown instead of understated. Free-plan AI cost is shown as its own plan.
 - Per plan, the report shows AI cost and `usdCashLessAiCostMinor` (USD cash collected less AI cost). That is a gross figure before refunds and Stripe fees, not contribution margin.
 
+## Stripe fees, tax and refunds by plan
+
+- On each paid invoice the app looks up its invoice payments and reads the Stripe processing fee from the charge's balance transaction (`fee_minor`). Tax included in the invoice comes from `total_taxes` (`tax_minor`). Both columns are additive (migration `20261215180000_AddStripeBillingFeesAndTax`).
+- Each refund is linked to its subscription through the refunded payment intent's invoice, so refunds now count against the right plan.
+- If a lookup fails, the value stays unknown and the month shows `STRIPE_FEE_DATA_INCOMPLETE` or `TAX_DATA_INCOMPLETE` until a later delivery or the owner's "Sync history from Stripe" fills it. Known values are never overwritten.
+- Stripe Billing and Stripe Tax usage fees are billed separately and not in balance transactions, so they are not included yet.
+
 ## Current gaps
 
-- Contribution margin stays unknown until Stripe fees and other variable costs are captured.
-- Refunds are not yet attributed to a plan (shown under "unknown plan").
+- Stripe Billing and Stripe Tax usage fees, and any other variable costs, are not in contribution.
 - Activation, NRR, ARPPU, CAC and recognized revenue are defined above but not computed yet.
+- Owner validation of figures against the Stripe Dashboard and OpenAI usage.
 
 ## Remaining delivery slices
 
-1. Stripe fee capture (balance transactions) for contribution margin.
-2. Refund-to-plan attribution through the refunded invoice.
-3. Activation, NRR, ARPPU and CAC once their sources exist.
-4. Owner validation of figures against the Stripe Dashboard and OpenAI usage.
+1. Stripe Billing and Tax usage fees, from Stripe's monthly fee invoices.
+2. Activation, NRR, ARPPU and CAC once their sources exist.
+3. Owner validation of figures.
 
 GA4 stays production-host-only, consent-aware, and non-authoritative for revenue. Analytics and reports must not contain payment credentials, raw webhook payloads, customer content, or full payment identifiers.
