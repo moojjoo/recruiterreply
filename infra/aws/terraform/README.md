@@ -10,12 +10,12 @@ each with its own S3 remote state.
 and Production use separate backend containers and PostgreSQL databases on
 that host; their actual database isolation and Docker configuration must be
 verified operationally, not inferred from Terraform. The global root owns the
-three frontend CloudFront/S3 stacks. Existing backend secrets are named
-`recruiterreply/{dev,test,prod}/backend-app-secrets` and are referenced by
+Dev and Prod frontend CloudFront/S3 stacks. Existing backend secrets are named
+`recruiterreply/{dev,prod}/backend-app-secrets` and are referenced by
 metadata lookups, not created or populated by Terraform.
 
-The `envs/test` and `envs/prod` roots deliberately contain **no managed
-infrastructure resources**. They only resolve existing secret metadata. Their
+The Test environment was retired in #831 and its root removed. The `envs/prod` root deliberately contains **no managed
+infrastructure resources**. It only resolves existing secret metadata. Its
 former prospective standalone VPC/EC2/RDS configurations are archived as
 `main.tf.dedicated-stack.example` and `outputs.tf.dedicated-stack.example`.
 Do not rename those examples to `.tf` or apply them without a separately
@@ -39,10 +39,10 @@ infrastructure deployment or state mutation is authorized by this change.
     (`modules/frontend`, which fans out per environment internally via `for_each`)
   - State key: `recruiterreply/global/terraform.tfstate`
 - `envs/dev/`: owns the existing shared EC2 API host, network, IAM, and optional RDS configuration.
-- `envs/test/`, `envs/prod/`: metadata-only roots for existing per-environment secrets; no dedicated EC2, VPC, or RDS.
+- `envs/prod/`: metadata-only root for the existing Prod secret; no dedicated EC2, VPC, or RDS.
 - `modules/`: shared reusable modules.
 
-All four roots have separate Terraform state. Only `envs/dev` manages the shared API host.
+All three roots have separate Terraform state. Only `envs/dev` manages the shared API host.
 
 ## Usage
 
@@ -54,7 +54,7 @@ terraform apply
 ```
 
 ```bash
-cd infra/aws/terraform/envs/dev   # or envs/test, envs/prod
+cd infra/aws/terraform/envs/dev   # or envs/prod
 terraform init
 terraform plan
 terraform apply
