@@ -10,10 +10,12 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | --- | --- | --- | --- |
 | `build.yml` | Push, pull request, manual dispatch | Retain | Verify/build/Dev deployment path |
 | `codeql.yml` | Push, pull request | Retain | Required security gate; recent successful runs |
+| `check-dev-production-candidate.yml` | Manual dispatch | Retain | Read-only check that a Dev SHA is eligible for Production |
 | `cognito-edge-tests.yml` | Push, pull request, manual dispatch | Retain | Cognito edge regression checks |
 | `consent-audit-integration.yml` | Pull request, manual dispatch | Retain | Recent successful pull-request runs |
 | `dev-issue-reconciliation-report.yml` | Schedule, manual dispatch | Retain | Scheduled read-only reconciliation reports |
 | `ecr-image-retention.yml` | Manual dispatch | Retain | Backend ECR retention operation |
+| `dev-production-candidate-tests.yml` | Pull request | Retain | Unit tests for the Production candidate collector |
 | `dispatch-lower-acceptance.yml` | Reusable workflow caller | Retain | Starts Dev browser acceptance; the only promotion step with `actions: write` |
 | `email-forwarding.yml` | Pull request, manual dispatch | Retain | Plan/apply/acceptance workflow with protected inputs |
 | `execute-pr-automation.yml` | Review, comment, workflow run | Retain | Protected merge and Dev execution automation; workflow token uses required repository Contents write permission |
@@ -21,6 +23,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `image-retention.yml` | Manual dispatch | Retain | EC2 image retention operation |
 | `issue-reconciliation-audit.yml` | Schedule, manual dispatch, workflow run | Retain | Read-only issue reconciliation audit |
 | `lighthouse-baseline.yml` | Pull request, manual dispatch | Retain | Lighthouse performance baseline |
+| `playwright-authenticated.yml` | Manual dispatch (from `dispatch-lower-acceptance.yml`) | Retain | Exact-release Dev acceptance that gates Production |
 | `playwright.yml` | Push, pull request | Retain | Browser regression checks |
 | `pr-automation-signal.yml` | Pull request | Retain | Unprivileged signal that makes `execute-pr-automation.yml` reevaluate a changed PR |
 | `pr-readiness-tests.yml` | Push, pull request, manual dispatch | Retain | Required PR readiness contract tests |
@@ -30,11 +33,23 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `reconcile-dev-acceptance.yml` | Issue label event | Retain | Explicit retry path for verified Dev acceptance |
 | `rollback-prod.yml` | Manual dispatch | Retain | Guarded application rollback path |
 | `terraform-readonly-audit.yml` | Manual dispatch | Retain | Protected read-only Terraform audit |
+| `terraform-readonly-dev-app-pool.yml` | Manual dispatch | Retain | Protected read-only Dev Cognito app pool plan (#709) |
 
 The two files shown in the historical generated reports were not repository workflows:
 
 - `.github/workflows/workflows/codeql.yml` is a nonexistent path caused by the old heuristic report.
 - The generated reports themselves were stale, included build output and dependency files, and were not authoritative workflow inventories.
+
+## Removed (#886)
+
+- `dev-delegation-contract.yml`: a disabled placeholder for a delegated Dev App identity (#704). It ran on every issue comment and never did anything. Its policy script, config, tests and design doc were removed with it; they remain in Git history.
+
+## Merge candidates (not yet merged)
+
+- `issue-reconciliation-audit.yml`, `dev-issue-reconciliation-report.yml` and `reconcile-dev-acceptance.yml` all report or reconcile issues against Dev deployments; the two daily reports could become one.
+- `image-retention.yml` (EC2) and `ecr-image-retention.yml` (ECR) could be one manual retention workflow.
+- `pr-readiness-tests.yml`, `dev-production-candidate-tests.yml`, `cognito-edge-tests.yml` and `private-environment-lockdown.yml` are small Node test jobs that could run as one policy-tests workflow.
+- `frontend-seo.yml` and `lighthouse-baseline.yml` both run frontend SEO checks on every PR.
 
 ## Dependency checks
 

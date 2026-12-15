@@ -4,10 +4,9 @@ const assert = require('node:assert/strict');
 const env = process.env.SEO_ENVIRONMENT;
 const hosts = {
   dev: 'https://dev.recruiterreply.com',
-  test: 'https://test.recruiterreply.com',
   prod: 'https://recruiterreply.com',
 };
-assert.ok(Object.hasOwn(hosts, env), 'SEO_ENVIRONMENT must be dev, test, or prod');
+assert.ok(Object.hasOwn(hosts, env), 'SEO_ENVIRONMENT must be dev or prod');
 const base = hosts[env];
 async function check(path) {
   const res = await fetch(base + path, {signal: AbortSignal.timeout(15000), redirect:'follow'});
