@@ -55,7 +55,9 @@ test('isolated Dev plan is read-only and create-only', () => {
     'aws_instance.dev[0]',
     'aws_ebs_volume.dev_data[0]',
     'aws_volume_attachment.dev_data[0]',
-  ]) assert.match(workflow, new RegExp(address.replace(/[.[\]]/g, '\\$&')));
+  ]) {
+    assert.ok(workflow.includes(JSON.stringify(address)), `Missing expected address: ${address}`);
+  }
   assert.doesNotMatch(workflow, /terraform\s+apply/);
   assert.doesNotMatch(workflow, /-auto-approve/);
   assert.doesNotMatch(workflow, /terraform\s+(?:import|state\s+(?:mv|rm|push))/);
