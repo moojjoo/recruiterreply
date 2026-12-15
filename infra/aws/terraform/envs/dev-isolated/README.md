@@ -44,6 +44,23 @@ remote backend. This verifies intended plan shape, not actual AWS topology,
 availability, permissions, detach/restart, database or capacity. Do not put
 provider state, plan JSON or credential values in CI artifacts or in this repo.
 
+## Protected remote review
+
+Before dispatch, verify the `terraform-readonly-audit` environment restricts
+deployments to main and requires review. Confirm its `TERRAFORM_AUDIT_ROLE_ARN`
+matches the repository audit role. Dispatch **Terraform read-only isolated Dev
+foundation plan** from `main` with the exact reviewed SHA, a canonical private
+`/24`, a reviewed x86_64 AMI ID and either `t3.small` or `t3.medium`. Verify
+AMI provenance, architecture, disk requirements and network overlap separately.
+
+After local checks the workflow restricts the audit session to listing the
+isolated prefix and reading its exact state key. It checks bucket ownership
+and stops if the prefix contains any object, including a lock. It initializes
+only this root with migration disabled, keeps workspace discovery under that
+prefix and runs an ephemeral plan with `-lock=false`. Avoid concurrent state
+operations. Only a complete plan with exactly the six expected creates passes.
+The summary omits raw plan data. No plan is retained or approved for execution.
+
 ## Required before requesting real apply review
 
 1. Verify the backend caller and S3 bucket owner independently using approved
