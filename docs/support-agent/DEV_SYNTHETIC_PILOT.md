@@ -46,13 +46,10 @@ RR_SUPPORT_AXE_PATH="$AXE_DIR/node_modules/axe-core/axe.min.js" \
   npx playwright test --config playwright.support-pilot.config.ts
 ```
 
-The three HTTP cases named `PilotReleaseBlocker_*` are deliberately strict:
-expired tickets must not appear in metrics or be reviewable by ID, and an even
-sample must use the conventional median. Source review predicts these fail on
-PR #884. The test-only PR stays draft until the findings are addressed.
-For regression-only diagnostics (not pilot acceptance), add
-`&FullyQualifiedName!~PilotReleaseBlocker` inside a parenthesized combined
-filter: `(FullyQualifiedName~SupportControllerTests|FullyQualifiedName~SupportDraftAgentTests)&FullyQualifiedName!~PilotReleaseBlocker`.
+Keep all three `PilotReleaseBlocker_*` HTTP tests in the suite. They verify
+that expired tickets are excluded from metrics and return 404 on review by ID
+even before cleanup runs. For an even number of resolutions the median averages
+both middle durations (1h and 3h give 2h).
 
 The accessible-description check marked `@release-blocker` is deliberately
 strict; source review indicates failure in the existing TextArea helper/error
@@ -117,12 +114,6 @@ quality gate in #656. The holdout is below 90%.
 | Satisfaction proxy | Pending owner approval. Suggested independent reviewer usefulness verdict: correct / judged, reported separately from customer CSAT; no customer rating collected. |
 
 Source-review findings to resolve before live use (not tested live):
-- `Metrics` does not filter expired tickets, and `RecordReview` can load an
-  expired ticket by ID until a create/queue purge occurs. Verify retention
-  boundaries and prevent expired data review in a follow-up.
-- `MedianHoursToResolve` returns the upper middle for an even sample; it
-  should average the two middle values (e.g., 1h and 3h = 2h). The strict
-  even-sample test exposes this; the ordinary deterministic test uses an odd sample.
 - Review resolution does not require a verdict. It does not send anything,
   but define what constitutes approval/handoff evidence before live resolution.
 - The feature switch is not inherently a Production deny (configurable in all
@@ -152,12 +143,11 @@ behavior, pass/fail and issue IDs without screenshots containing customer data.
 
 Keep #656 open and the feature disabled until #653, independent owner-approved
 policy/labels, zero critical unsafe actions, privacy and reviewer permission
-review, retention fixes, accessibility evidence and approved cost/latency/
+review, retention verification, accessibility evidence and approved cost/latency/
 satisfaction thresholds are complete. A separate owner decision is required
 for any deployed Dev test and any later Production enablement or automated
 customer communication. Nothing in this test suite grants that authority.
 
-Verification at authoring: Node 101/101 passed using fetched repository
-implementation and source-policy fixtures; .NET SDK and full frontend checkout
-were unavailable in this execution environment, so HTTP and Playwright runs,
-including axe/manual accessibility, remain pending.
+Local verification on PR #896 passed all 101 Node checks and 748 backend
+tests, including the three HTTP regressions. The local run used no external
+database. Playwright, axe and manual accessibility checks remain pending.

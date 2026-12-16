@@ -25,13 +25,18 @@ public sealed class IdentityLinkPostgresTests
         if (string.IsNullOrWhiteSpace(Connection)) return;
         // Down needs a database with no multi-identity profiles, so this test owns a fresh one.
         var databaseName = $"rr_identity_migration_{Guid.NewGuid():N}";
-        await using (var admin = Context()) await admin.Database.ExecuteSqlRawAsync($"CREATE DATABASE \"{databaseName}\"");
+        // PostgreSQL database identifiers cannot be bound as value parameters.
+        using var builder = new Npgsql.NpgsqlCommandBuilder();
+        var identifier = builder.QuoteIdentifier(databaseName);
+        var createSql = $"CREATE DATABASE {identifier}";
+        var dropSql = $"DROP DATABASE IF EXISTS {identifier} WITH (FORCE)";
+        await using (var admin = Context()) await admin.Database.ExecuteSqlRawAsync(createSql);
         try { await MigrationRoundTripAsync(new Npgsql.NpgsqlConnectionStringBuilder(Connection) { Database = databaseName }.ConnectionString); }
         finally
         {
             Npgsql.NpgsqlConnection.ClearAllPools();
             await using var admin = Context();
-            await admin.Database.ExecuteSqlRawAsync($"DROP DATABASE IF EXISTS \"{databaseName}\" WITH (FORCE)");
+            await admin.Database.ExecuteSqlRawAsync(dropSql);
         }
     }
 

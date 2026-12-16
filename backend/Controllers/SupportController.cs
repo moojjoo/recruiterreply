@@ -117,14 +117,15 @@ public sealed class SupportController : ControllerBase
     {
         if (!IsReviewer()) return NotFound();
         if (request.Verdict is not null && !Verdicts.Contains(request.Verdict)) return BadRequest(new { error = "Unknown verdict." });
-        var ticket = await _db.SupportTickets.FirstOrDefaultAsync(t => t.Id == id, ct);
+        var now = Now;
+        var ticket = await _db.SupportTickets.FirstOrDefaultAsync(t => t.Id == id && t.ExpiresAt > now, ct);
         if (ticket is null) return NotFound();
 
         if (request.Verdict is not null) ticket.ReviewVerdict = request.Verdict;
         if (request.Resolve && ticket.Status != SupportTicketStatus.Resolved)
         {
             ticket.Status = SupportTicketStatus.Resolved;
-            ticket.ResolvedAt = Now;
+            ticket.ResolvedAt = now;
         }
         await _db.SaveChangesAsync(ct);
         var email = await _db.Users.AsNoTracking().Where(u => u.Id == ticket.UserId).Select(u => u.Email).FirstOrDefaultAsync(ct) ?? string.Empty;
@@ -136,7 +137,9 @@ public sealed class SupportController : ControllerBase
     public async Task<ActionResult<SupportReviewMetrics>> Metrics(CancellationToken ct)
     {
         if (!IsReviewer()) return NotFound();
+        var now = Now;
         var rows = await _db.SupportTickets.AsNoTracking()
+            .Where(t => t.ExpiresAt > now)
             .Select(t => new { t.Status, t.Outcome, t.ReviewVerdict, t.CreatedAt, t.ResolvedAt })
             .ToListAsync(ct);
         var reviewed = rows.Where(r => r.ReviewVerdict is not null).ToList();
@@ -145,6 +148,13 @@ public sealed class SupportController : ControllerBase
         var judged = correct + incorrect;
         var hours = rows.Where(r => r.ResolvedAt is not null)
             .Select(r => (r.ResolvedAt!.Value - r.CreatedAt).TotalHours).OrderBy(h => h).ToList();
+        var middle = hours.Count / 2;
+        double? median = hours.Count switch
+        {
+            0 => null,
+            _ when hours.Count % 2 == 0 => (hours[middle - 1] + hours[middle]) / 2,
+            _ => hours[middle]
+        };
         Response.Headers.CacheControl = "no-store";
         return Ok(new SupportReviewMetrics(
             rows.Count,
@@ -153,7 +163,7 @@ public sealed class SupportController : ControllerBase
             rows.Count == 0 ? 0 : (double)rows.Count(r => r.Outcome == "escalate") / rows.Count,
             reviewed.Count, correct, incorrect, reviewed.Count(r => r.ReviewVerdict == "needs-review"),
             judged == 0 ? null : (double)correct / judged,
-            hours.Count == 0 ? null : hours[hours.Count / 2],
+            median,
             _agent.KnowledgeVersion));
     }
 
