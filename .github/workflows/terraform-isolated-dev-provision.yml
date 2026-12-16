@@ -1,0 +1,71 @@
+name: Create the isolated Dev pilot from the approved plan
+
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main SHA
+        type: string
+        required: true
+      review_run_id:
+        description: Successful protected pilot review on this main SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  id-token: write
+
+concurrency:
+  group: terraform-readonly-dev-isolated-pilot
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: >-
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '6118065' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == inputs.expected_sha &&
+      github.run_attempt == 1
+    environment: terraform-isolated-dev-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      ENABLED_SHA: ${{ vars.RR831_APPROVED_MAIN_SHA }}
+      REVIEW_RUN_ID: ${{ inputs.review_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify approved dispatch before authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/isolated_dev.py provision --preflight
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: '1.14.3'
+          terraform_wrapper: false
+      - name: Check the disconnected pilot locally
+        working-directory: infra/aws/terraform/envs/dev-isolated
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
+          terraform test -no-color
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-region: us-east-1
+          allowed-account-ids: '178522450316'
+          role-to-assume: arn:aws:iam::178522450316:role/recruiterreply-dev-isolated-provision
+          role-session-name: rr831-provision-${{ github.run_id }}
+          role-duration-seconds: 2700
+      - name: Create the isolated Dev pilot from the approved plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/isolated_dev.py provision

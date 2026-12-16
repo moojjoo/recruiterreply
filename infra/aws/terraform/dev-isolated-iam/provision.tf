@@ -26,6 +26,13 @@ locals {
         } }
       },
       {
+        Sid       = "CheckInitialPilotInventory"
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket", "s3:ListBucketVersions"]
+        Resource  = local.bucket
+        Condition = { StringEquals = { "s3:prefix" = "recruiterreply/isolated-dev/" } }
+      },
+      {
         Sid      = "PilotState"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject"]

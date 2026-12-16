@@ -111,6 +111,11 @@ def verify_operators(provision, recover):
         ctx = {"s3:prefix": prefix} if prefix else {}
         for role, action in [(provision, "s3:ListBucket"), (recover, "s3:ListBucketVersions")]:
             total += check(role, [action], [bucket], [(action, bucket)] if prefix.endswith(".tfstate") else [], ctx)
+    for prefix in ("recruiterreply/isolated-dev/", "recruiterreply/", "recruiterreply/prod/"):
+        inventory = ["s3:ListBucket", "s3:ListBucketVersions"]
+        allowed = [(a, bucket) for a in inventory] if prefix == "recruiterreply/isolated-dev/" else []
+        total += check(provision, inventory + ["s3:ListBucketMultipartUploads"], [bucket], allowed,
+                       {"s3:prefix": prefix})
     return total
 
 

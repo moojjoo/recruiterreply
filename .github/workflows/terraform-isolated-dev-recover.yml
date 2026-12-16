@@ -1,0 +1,57 @@
+name: Inspect one isolated Dev state version
+
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main SHA
+        type: string
+        required: true
+      version_id:
+        description: Explicit noncurrent or current isolated state version to inspect
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-readonly-dev-isolated-pilot
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: >-
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '6118065' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == inputs.expected_sha &&
+      github.run_attempt == 1
+    environment: terraform-isolated-dev-recover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      ENABLED_SHA: ${{ vars.RR831_APPROVED_MAIN_SHA }}
+      STATE_VERSION: ${{ inputs.version_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify approved dispatch before authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/isolated_dev.py recover --preflight
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-region: us-east-1
+          allowed-account-ids: '178522450316'
+          role-to-assume: arn:aws:iam::178522450316:role/recruiterreply-dev-isolated-recover
+          role-session-name: rr831-recover-${{ github.run_id }}
+          role-duration-seconds: 2700
+      - name: Inspect one isolated Dev state version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/isolated_dev.py recover

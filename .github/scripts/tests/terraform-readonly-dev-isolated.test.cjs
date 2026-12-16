@@ -282,3 +282,26 @@ test('pilot review requires an empty prefix twice, cleans temporary material and
   assert.equal(text.match(/: create$/gm).length, 21);
   assert.doesNotMatch(text, /RAW_MARKER/);
 });
+
+test('operator workflows require dedicated protected callers and pass the offline execution contracts', () => {
+  for (const mode of ['provision', 'recover']) {
+    const source = fs.readFileSync(
+      path.resolve(__dirname, `../../workflows/terraform-isolated-dev-${mode}.yml`), 'utf8',
+    );
+    assert.match(source, /^on:\n  workflow_call:/m);
+    assert.doesNotMatch(source, /^  (?:workflow_dispatch|push|pull_request|schedule):|upload-artifact|secrets: inherit/m);
+    assert.ok(source.includes(`environment: terraform-isolated-dev-${mode}`));
+    assert.ok(source.includes(`role-to-assume: arn:aws:iam::178522450316:role/recruiterreply-dev-isolated-${mode}\n`));
+    assert.ok(source.includes(`isolated_dev.py ${mode} --preflight`));
+    assert.ok(source.indexOf('--preflight') < source.indexOf('aws-actions/configure-aws-credentials@'));
+    assert.match(source, /github.ref == 'refs\/heads\/main'/);
+    assert.match(source, /github.sha == inputs.expected_sha/);
+    assert.match(source, /github.run_attempt == 1/);
+    assert.match(source, /persist-credentials: false/);
+    assert.match(source, /group: terraform-readonly-dev-isolated-pilot/);
+    for (const action of source.match(/uses: .+/g)) assert.match(action, /@[a-f0-9]{40} # v\d+$/);
+    if (mode === 'recover') assert.doesNotMatch(source, /setup-terraform|review_run_id|issues: read/);
+  }
+  const result = spawnSync('python3', ['-B', path.join(__dirname, 'test_isolated_dev.py')], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+});
