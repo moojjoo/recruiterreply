@@ -13,7 +13,7 @@ public class SupportDraftAgentTests
     public sealed record EvalCase(string Id, string Question, Expected Expected);
     private sealed record EvalSet(List<EvalCase> Cases);
 
-    private static List<EvalCase> Load(string name)
+    internal static List<EvalCase> Load(string name)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "docs", "support-agent"))) dir = dir.Parent;
