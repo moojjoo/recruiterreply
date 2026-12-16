@@ -1,8 +1,10 @@
 # RR-831 controlled creation and recovery
 
 **Decision on 2026-12-15 — HOLD.** The disconnected pilot passed plan review.
-Creation remains blocked by the IAM findings below, missing creation and
-recovery identities, and the absence of an approved execution path. This
+The [IAM correction and bootstrap proposal](../infra/aws/terraform/dev-isolated-iam/README.md)
+addresses the simulation failures below. Creation remains blocked pending
+separate identity provisioning, effective permission checks and an approved
+execution path. This
 runbook grants no authority to provision, change permissions, delete, cut
 over traffic or touch Production. A Dev release command covers only the
 existing application deployment.
@@ -56,7 +58,7 @@ Recheck at the creation window. Never interpret an access error as absence.
   backup bucket prefix, VPC, named instance or named data disk was observed.
   Reconcile by ID and tags as well as name before retrying any failed operation.
 
-### IAM decisions
+### Baseline IAM decisions at 671c2dc3
 
 The checks used IAM role/trust inspection, `SimulatePrincipalPolicy` for
 existing roles, `SimulateCustomPolicy` on the workflow session policy and
@@ -78,29 +80,23 @@ resource-policy, key-policy, session or live service behavior. See
 Access Analyzer returned no findings for the two proposed identity policies
 or the session policy. That result does not resolve the simulation failures.
 
-**Required policy follow-up before approval**
+### Proposed corrections and remaining verification
 
-1. Reproduce against [the host policy](../infra/aws/terraform/envs/dev-isolated/access.tf)
-   using the synthetic instance ARN and resource ARNs from
-   [the plan fixture](../infra/aws/terraform/envs/dev-isolated/tests/pilot.tftest.hcl).
-   Supply `ec2:SourceInstanceARN` and `aws:RequestedRegion`. Compare the
-   intended instance, a different instance and missing context. Require
-   positive evidence for the three allowed secret reads, approved ECR pull
-   and backup-prefix write. Require denial for bootstrap/migration reads,
-   backup reads and deletes, state, role passing and other environments.
-   Resolve the discrepancy using documented IAM semantics or an approved
-   isolated test. Never remove the deny to make the test pass.
-2. In a separate reviewed correction, pair the existing
-   `ForAllValues:StringEquals` on `dynamodb:LeadingKeys` with
-   `"Null": {"dynamodb:LeadingKeys": "false"}` in the same condition.
-   [AWS documents the missing-key behavior](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition_operators.html).
-   Simulating this candidate retained GetItem/UpdateItem on the correct
-   key and denied wrong, mixed and missing keys. No change to the reviewed policy
-   was made. Repeat positive, mixed-key, wrong-key and absent-key tests.
-3. Review the future identities below with IAM simulation and policy
-   validation. Record each action, resource class, context, decision and any
-   missing context. A missing positive, unexpected allow or unresolved result
-   blocks execution. Re-run the protected plan on the final reviewed main SHA.
+The [host policy](../infra/aws/terraform/envs/dev-isolated/access.tf)
+now checks the exact role unique ID and EC2 instance ID through `aws:userid`
+under EC2-only trust. The scoped deny remains in place. The lifecycle policy
+pairs a key-presence check with the existing all-values match. The
+[simulator checks](../infra/aws/terraform/dev-isolated-iam/verify.py)
+passed for intended host operations, wrong or absent sessions and correct,
+wrong, mixed and missing lease keys. These are proposed policy decisions,
+not live role tests.
+
+A separate disabled bootstrap defines provisioning and version-inspection
+roles. Their protected workflows and environments have not been provisioned.
+Before granting access, revalidate both roots, inspect every trust and boundary
+and verify effective permissions in an approved isolated setting. Require the
+exact new SHA and fresh protected evidence. No live state restoration or
+shared-state access is authorized.
 
 ### Minimum future permissions and controls
 

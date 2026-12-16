@@ -1,5 +1,8 @@
 mock_provider "aws" {
   override_during = plan
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROAEXAMPLEPILOT00000" }
+  }
   mock_resource "aws_dynamodb_table" {
     defaults = { arn = "arn:aws:dynamodb:us-east-1:178522450316:table/example" }
   }
@@ -10,26 +13,26 @@ mock_provider "aws" {
     }
   }
   mock_resource "aws_s3_bucket" {
-    defaults = { arn = "arn:aws:s3:::example-pilot-backups" }
+    defaults = { arn = "arn:aws:s3:::recruiterreply-dev-isolated-backups-example" }
   }
 }
 
 override_resource {
   target          = aws_secretsmanager_secret.dev["runtime"]
   override_during = plan
-  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:example/runtime-abcdef" }
+  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:recruiterreply/dev-isolated/runtime-abcdef" }
 }
 
 override_resource {
   target          = aws_secretsmanager_secret.dev["edge-signing"]
   override_during = plan
-  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:example/edge-signing-abcdef" }
+  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:recruiterreply/dev-isolated/edge-signing-abcdef" }
 }
 
 override_resource {
   target          = aws_secretsmanager_secret.dev["proxy"]
   override_during = plan
-  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:example/proxy-abcdef" }
+  values          = { arn = "arn:aws:secretsmanager:us-east-1:178522450316:secret:recruiterreply/dev-isolated/proxy-abcdef" }
 }
 
 variables {
@@ -84,15 +87,22 @@ run "pilot_is_disconnected" {
       length(aws_secretsmanager_secret.dev) == 5 &&
       length(jsondecode(aws_iam_role_policy.host[0].policy).Statement) == 5 &&
       jsondecode(aws_iam_role_policy.host[0].policy).Statement[0].Effect == "Deny" &&
-      jsondecode(aws_iam_role_policy.host[0].policy).Statement[0].Condition.ArnNotEquals["ec2:SourceInstanceARN"] == aws_instance.dev[0].arn &&
+      aws_iam_role.host[0].permissions_boundary == "arn:aws:iam::178522450316:policy/recruiterreply-dev-isolated-host-boundary" &&
+      jsondecode(aws_iam_role.host[0].assume_role_policy).Statement == [{
+        Action    = "sts:AssumeRole"
+        Effect    = "Allow"
+        Principal = { Service = "ec2.amazonaws.com" }
+      }] &&
+      jsondecode(aws_iam_role_policy.host[0].policy).Statement[0].Condition.StringNotEquals["aws:userid"] == "AROAEXAMPLEPILOT00000:i-00000000000000000" &&
       toset(jsondecode(aws_iam_role_policy.host[0].policy).Statement[3].Resource) == toset([
         for key in ["runtime", "edge-signing", "proxy"] : aws_secretsmanager_secret.dev[key].arn
       ]) &&
-      jsondecode(aws_iam_role_policy.host[0].policy).Statement[4].Resource == "arn:aws:s3:::example-pilot-backups/postgres/*" &&
+      jsondecode(aws_iam_role_policy.host[0].policy).Statement[4].Resource == "arn:aws:s3:::recruiterreply-dev-isolated-backups-example/postgres/*" &&
       jsondecode(aws_iam_role_policy.host[0].policy).Statement[4].Action == ["s3:PutObject"] &&
       jsondecode(aws_iam_role_policy.host[0].policy).Statement[3].Action == ["secretsmanager:GetSecretValue"] &&
       jsondecode(aws_iam_policy.lifecycle[0].policy).Statement[0].Action == ["ec2:StartInstances", "ec2:StopInstances"] &&
       jsondecode(aws_iam_policy.lifecycle[0].policy).Statement[0].Resource == aws_instance.dev[0].arn &&
+      jsondecode(aws_iam_policy.lifecycle[0].policy).Statement[1].Condition.Null["dynamodb:LeadingKeys"] == "false" &&
       jsondecode(aws_iam_policy.lifecycle[0].policy).Statement[1].Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"] == [aws_instance.dev[0].id]
     )
     error_message = "Keep privileged secrets, backup reads and lifecycle actions out of the host profile."

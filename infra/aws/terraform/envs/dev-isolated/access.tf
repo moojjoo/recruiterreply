@@ -3,8 +3,9 @@ locals {
 }
 
 resource "aws_iam_role" "host" {
-  count = local.pilot_count
-  name  = local.host_name
+  count                = local.pilot_count
+  name                 = local.host_name
+  permissions_boundary = "arn:aws:iam::178522450316:policy/recruiterreply-dev-isolated-host-boundary"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -31,11 +32,16 @@ resource "aws_iam_role_policy" "host" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid       = "DenyOutsidePilot"
-        Effect    = "Deny"
-        Action    = "*"
-        Resource  = "*"
-        Condition = { ArnNotEquals = { "ec2:SourceInstanceARN" = aws_instance.dev[0].arn } }
+        Sid      = "DenyOutsidePilot"
+        Effect   = "Deny"
+        Action   = "*"
+        Resource = "*"
+        # EC2-only trust makes the session suffix the issuing instance ID.
+        Condition = {
+          StringNotEquals = {
+            "aws:userid" = "${aws_iam_role.host[0].unique_id}:${aws_instance.dev[0].id}"
+          }
+        }
       },
       {
         Sid    = "RegionalAgentAndRegistry"
@@ -87,11 +93,14 @@ resource "aws_iam_policy" "lifecycle" {
         Resource = aws_instance.dev[0].arn
       },
       {
-        Sid       = "PilotLeaseOnly"
-        Effect    = "Allow"
-        Action    = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
-        Resource  = aws_dynamodb_table.lifecycle[0].arn
-        Condition = { "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = [aws_instance.dev[0].id] } }
+        Sid      = "PilotLeaseOnly"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+        Resource = aws_dynamodb_table.lifecycle[0].arn
+        Condition = {
+          Null                        = { "dynamodb:LeadingKeys" = "false" }
+          "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = [aws_instance.dev[0].id] }
+        }
       }
     ]
   })
