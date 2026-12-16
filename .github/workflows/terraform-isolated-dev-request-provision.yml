@@ -1,0 +1,34 @@
+name: Request isolated Dev pilot creation
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      review_run_id:
+        description: Successful protected pilot audit run ID on this commit
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  provision:
+    if: >-
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.actor_id == '6118065' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == inputs.expected_sha &&
+      github.run_attempt == 1
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      id-token: write
+    # Match the reusable workflow pin in the separately approved IAM bootstrap.
+    uses: moojjoo/recruiterreply/.github/workflows/terraform-isolated-dev-provision.yml@03f2edf7e952b6adc7ce2a877c459429fa1f6f47
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      review_run_id: ${{ inputs.review_run_id }}
