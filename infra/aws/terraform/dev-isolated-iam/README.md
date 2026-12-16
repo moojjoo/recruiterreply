@@ -87,11 +87,18 @@ constraints. It does not assume a role or make a live write.
 
 ## Deployed operator checks
 
+Compare the two modes from this directory. Run
+`python3 -B verify_deployed.py --candidate` to simulate local Terraform
+mock outputs using IAM SimulateCustomPolicy. This mode tests the proposed
+policy before approval. A pass gives no evidence of deployment.
+
 Run `python3 -B verify_deployed.py` with IAM principal simulation access
 in the reviewed account. The script calls STS for account identity and the
 IAM simulator for both deployed roles. It never assumes an operator or calls
-EC2. Require the private-interface case to pass as well as the negative
-tests. See the [decision record](../../../../docs/ISOLATED_DEV_PILOT_DECISION.md)
+EC2. Require both the individual and combined launches to pass with a
+new interface placeholder and explicit private addressing. Require denial
+for a concrete ENI ARN, a supplied ENI ID, missing or public addressing
+and non-Dev networks. See the [decision record](../../../../docs/ISOLATED_DEV_PILOT_DECISION.md)
 for the current blocker and service-side verification limits.
 
 ## Before requesting pilot creation

@@ -27,6 +27,30 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual([item["ContextKeyType"] for item in entries],
                          ["boolean", "numeric", "boolean", "string", "stringList"])
 
+    def test_candidate_checks_new_and_existing_interfaces(self):
+        candidate = '{"Statement":[]}'
+        def simulate(*args):
+            self.assertEqual(args[:4], ("iam", "simulate-custom-policy", "--policy-input-list", candidate))
+            resources = args[args.index("--resource-arns") + 1:args.index("--action-names")]
+            self.assertIn(new, resources)
+            return {"EvaluationResults": [{"EvalDecision": "allowed", "ResourceSpecificResults": [
+                {"EvalResourceName": r, "EvalResourceDecision": "allowed"} for r in resources]}]}
+
+        prefix = f"arn:aws:ec2:{verify.REGION}:{verify.ACCOUNT}:network-interface/"
+        new = prefix + "*"
+        eni = "eni-00000000000000000"
+        private = {"ec2:AssociatePublicIpAddress": "false"}
+        action = "ec2:RunInstances"
+        with patch.object(verify_deployed, "verify_operators", return_value=0), \
+                patch.object(verify_deployed, "verify_provisioning", return_value=0), \
+                patch.object(verify_deployed, "check", return_value=1) as check, \
+                patch.object(verify_deployed, "aws", side_effect=simulate):
+            verify_deployed.matrix(candidate, "{}")
+            check.assert_any_call(candidate, [action], [new], [(action, new)], private)
+            for resource, context in ((new, {}), (new, {"ec2:AssociatePublicIpAddress": "true"}),
+                                      (prefix + eni, private), (new, private | {"ec2:NetworkInterfaceID": eni})):
+                check.assert_any_call(candidate, [action], [resource], [], context)
+
     def test_combined_launch_rejects_missing_or_denied_interface(self):
         def simulated(*args):
             self.assertEqual(args[:2], ("iam", "simulate-principal-policy"))

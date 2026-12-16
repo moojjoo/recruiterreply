@@ -2,7 +2,7 @@
 
 **Decision on 2026-12-16 — HOLD.** The disconnected pilot passed plan review.
 The five IAM bootstrap objects are deployed. The [pilot decision record](ISOLATED_DEV_PILOT_DECISION.md)
-documents the network-interface denial, recovery requirements and budget
+documents the pending IAM correction, recovery requirements and budget
 alert. Keep the callers inactive. This
 runbook grants no authority to provision, change permissions, delete, cut
 over traffic or touch Production. A Dev release command covers only the
@@ -11,7 +11,7 @@ existing application deployment.
 [Issue #831](https://github.com/moojjoo/recruiterreply/issues/831) ·
 [Operating design](ISOLATED_DEV_DESIGN.md) ·
 [Terraform root](../infra/aws/terraform/envs/dev-isolated/README.md) ·
-[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49880666369)
+[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49883177887)
 
 ## Reviewed boundary
 
@@ -74,7 +74,7 @@ resource-policy, key-policy, session or live service behavior. See
 | Existing application deployer | Trust spans Dev, Test and Production. Simulation did not grant the tested pilot state writes or host role pass. Exclude this shared identity from creation and lifecycle access. |
 | Proposed host | With the fixture instance ARN, regional token and SSM channel checks passed. Resource-specific secret reads, backend image pulls and backup uploads returned explicit deny even for intended targets. Removing only the source-instance deny in an in-memory diagnostic control yielded the expected allows. This isolates the condition for investigation. Keep the source restriction in place. |
 | Proposed lifecycle policy | Simulated start/stop worked only on the fixture host. Termination and another host were denied. Lease reads and updates succeeded for the fixture key and failed for a different key. **Missing key context also passed.** Keep this policy unattached. |
-| Provisioner and recovery operator | The two main-only GitHub environments have owner review and no activation SHA. Both roles were provisioned separately. Principal simulation blocked the private interface. Live sessions remain unverified. |
+| Provisioner and recovery operator | The two main-only GitHub environments have owner review and no activation SHA. Both roles were provisioned separately. Only the proposed policy passed the private interface simulation. Live sessions remain unverified. |
 
 Access Analyzer returned no findings for the two proposed identity policies
 or the session policy. That result does not resolve the simulation failures.

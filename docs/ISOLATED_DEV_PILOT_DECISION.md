@@ -4,10 +4,10 @@
 `d73c64074ae843f8280c05f01c7933fc8088403e`. This review grants no authority
 to change IAM, provision resources, delete anything or change traffic.
 
-The [protected audit](https://github.com/moojjoo/recruiterreply/actions/runs/49880666369)
+The [protected audit](https://github.com/moojjoo/recruiterreply/actions/runs/49883177887)
 passed Terraform validation, five mock tests and the complete 21-create check.
-No changes, replacements or destroys were proposed. The original review window
-expires at 2026-12-17 19:08:47 UTC or on a main SHA change, whichever is first.
+No changes, replacements or destroys were proposed. The review window
+expires at 2026-12-17 19:20:45 UTC or on a main SHA change, whichever is first.
 Rerun after any correction. The audit discarded its plan. Its success cannot
 substitute for review of the later execution plan.
 
@@ -49,26 +49,23 @@ review identity with IAM simulation access. This runs read-only
 [principal simulations](https://docs.aws.amazon.com/IAM/latest/APIReference/API_SimulatePrincipalPolicy.html)
 against deployed roles with synthetic resources. A nonzero exit blocks approval.
 
-- 318 of 319 individual decisions matched. Coverage includes isolated state,
-  lock and named version access, protected host role creation and passing,
-  region, tags, encryption, instance shape, IMDSv2, secret metadata, backup
-  configuration, lease table and cross-environment denials.
-- The provisioning role received implicit deny for `ec2:RunInstances` on
-  the network interface with public IP explicitly false and no existing
-  interface supplied. The combined EC2-VPC-EBS-Subnet scenario allowed the
-  image, instance, volume, subnet and group but denied the interface.
-- Isolated custom-policy simulations traced this result to the
-  `PrivateInterface` condition requiring a null `ec2:NetworkInterfaceID`.
-  The simulator uses a synthetic interface ARN. This does not establish
-  exactly what EC2 will populate in a real launch. A boolean-only alternative
-  also allowed an explicit interface ID paired with false in simulation.
-  Empty-ID and negative ID-pattern variants failed the positive case.
-  Do not weaken this guard based on those experiments.
-- Resolve the interface condition before creation. Require a positive private
-  launch case and negative cases for public IP, existing interfaces and
-  unrelated networks. If AWS cannot model that distinction reliably, prefer
-  a separately reviewed design binding launch to a dedicated, identified
-  interface. That would require a new plan and scope review.
+- Deployed roles matched 324 of 325 decisions. The new private interface
+  was implicitly denied in the individual and combined launches. All five
+  other combined resources passed. The deployed policy requires a null
+  `ec2:NetworkInterfaceID` even when the simulator derives an identifier
+  from the resource ARN.
+- Candidate mode (`python3 -B verify_deployed.py --candidate`) passed all
+  325 decisions and the combined launch. The simulation models a new
+  interface with `network-interface/*`. A concrete ENI ARN models an existing
+  interface. The candidate requires explicit false for public addressing
+  and excludes IDs matching `eni-*`. Missing and public addressing, concrete
+  interfaces, a supplied ENI ID with private addressing and unrelated
+  subnet/group tags were denied. The simulator cannot prove which identifier
+  EC2 supplies at launch. Retain this as a service-side verification gap.
+- The separate IAM plan showed one in-place change to the provisioning
+  inline policy's `PrivateInterface` condition. No other actions were planned.
+  The protected pilot audit on main covers a different Terraform root.
+  Require separate IAM approval and repeat deployed checks after any update.
 - The pinned [VPC provider](https://github.com/hashicorp/terraform-provider-aws/blob/v6.60.0/internal/service/ec2/vpc_.go#L299-L314)
   treats denied default ACL and main route-table lookups as warnings. The
   [bucket provider](https://github.com/hashicorp/terraform-provider-aws/blob/v6.60.0/internal/service/s3/bucket.go#L804-L857)
@@ -82,6 +79,34 @@ against deployed roles with synthetic resources. A nonzero exit blocks approval.
   pilot versions only. The hosted creation job still needs a durable failed
   first-write recovery path and independent rehearsal before activation.
 
+## Emergency stop and recovery evidence
+
+IAM simulation for a synthetic us-east-1 instance allowed `robert-admin`,
+implicitly denied the provisioner and explicitly denied recovery. The proposed
+lifecycle policy restricts start and stop to its target and denies termination
+in simulation. It remains unattached. There is no automatic stop or live
+instance on which to verify shutdown.
+
+Before launch, name a responder and secure separate stop authority. For an
+emergency, freeze automation and match the recorded instance ID in account
+`178522450316`, us-east-1 against the approved pilot tags, VPC, profile and
+both encrypted volume IDs. Escalate any mismatch. Verify the responder's
+identity and check StopInstances in dry-run mode for that ID only. Require
+`DryRunOperation` and explicit approval before a normal stop. Wait for
+`stopped`, verify both volumes remain attached and record residual charges.
+Never force, terminate, detach or restart under stop authority.
+
+The earlier CloudShell synthetic decryption proof used a separately held
+private key under the same AWS administrator. Rechecking the encrypted
+bootstrap test object's version, encryption and SHA-256 passed. Offline
+backup and recovery tests passed. Keep a protected copy of the private key
+outside CloudShell. Neither IAM login nor the public recipient can decrypt
+the backup. The bootstrap exercise does not cover hosted pilot failures.
+The pilot prefix had no versions, delete markers or pending uploads. Rehearse
+durable encrypted capture and independent recovery of a failed first write
+before activation. Use the [incident procedure](ISOLATED_DEV_CREATION.md)
+for reconciliation and require separate approval before restoration or restart.
+
 ## Cost and owner decisions
 
 AWS Price List checks for us-east-1 returned $0.0208 per Linux compute hour,
@@ -94,10 +119,7 @@ At review, the monthly account budget was $45, with $24.38 actual and $47.33
 forecast. The forecast alert was already in ALARM before pilot creation.
 The pilot figures are full-month examples, not a forecast for the remainder
 of December. Confirm an incremental spend ceiling and alerts, named responder
-and stop deadline. No budget was changed. Neither execution role can stop
-the instance. The administrator simulated as allowed to stop a synthetic
-instance. Require a separately approved, exact-instance emergency stop
-procedure with verified identity before launch.
+and stop deadline. No budget was changed.
 
 After those gates pass, repeat the [creation review](ISOLATED_DEV_CREATION.md)
 on the final main commit, verify independent recovery and obtain a new owner
