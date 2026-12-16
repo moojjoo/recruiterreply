@@ -13,6 +13,8 @@ KEY = STATE + "/isolated-dev/foundation.tfstate"
 INSTANCE = "i-00000000000000000"
 OTHER = "i-11111111111111111"
 USER = "AROAEXAMPLEPILOT00000:"
+PROVISION = ROLE.removesuffix("host") + "provision"
+RECOVER = ROLE.removesuffix("host") + "recover"
 
 
 def rendered(root, test, run):
@@ -32,17 +34,28 @@ def aws(*args):
     ))
 
 
+def context_entries(context):
+    types = {"ec2:AssociatePublicIpAddress": "boolean", "ec2:Encrypted": "boolean",
+             "ec2:VolumeSize": "numeric"}
+    return json.dumps([
+        {"ContextKeyName": k, "ContextKeyValues": v if isinstance(v, list) else [v],
+         "ContextKeyType": "stringList" if isinstance(v, list) else types.get(k, "string")}
+        for k, v in context.items()
+    ])
+
+
 def check(policy, actions, resources, allowed, context=None, boundary=None):
-    args = ["iam", "simulate-custom-policy", "--policy-input-list", policy,
-            "--action-names", *actions, "--resource-arns", *resources]
+    if policy in (PROVISION, RECOVER):
+        if boundary:
+            raise ValueError("Never override deployed permissions boundaries")
+        args = ["iam", "simulate-principal-policy", "--policy-source-arn", policy]
+    else:
+        args = ["iam", "simulate-custom-policy", "--policy-input-list", policy]
+    args += ["--action-names", *actions, "--resource-arns", *resources]
     if boundary:
         args += ["--permissions-boundary-policy-input-list", boundary]
     if context:
-        args += ["--context-entries", json.dumps([
-            {"ContextKeyName": k, "ContextKeyValues": v if isinstance(v, list) else [v],
-             "ContextKeyType": "stringList" if isinstance(v, list) else "string"}
-            for k, v in context.items()
-        ])]
+        args += ["--context-entries", context_entries(context)]
     results = aws(*args)["EvaluationResults"]
     actual = set()
     seen = set()

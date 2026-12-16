@@ -37,6 +37,22 @@ run "separate_operators" {
     error_message = "Trust only the role-specific GitHub environment and STS audience."
   }
   assert {
+    condition = one([
+      for rule in jsondecode(aws_iam_role_policy.operator["provision"].policy).Statement :
+      rule if rule.Sid == "PrivateInterface"
+      ]) == {
+      Sid      = "PrivateInterface"
+      Action   = "ec2:RunInstances"
+      Effect   = "Allow"
+      Resource = "arn:aws:ec2:us-east-1:178522450316:network-interface/*"
+      Condition = {
+        Bool          = { "ec2:AssociatePublicIpAddress" = "false" }
+        StringNotLike = { "ec2:NetworkInterfaceID" = "eni-*" }
+      }
+    }
+    error_message = "Require explicit private addressing and reject concrete network interface IDs."
+  }
+  assert {
     condition = (
       length(aws_iam_role_policy.operator["provision"].policy) <= 10240 &&
       aws_iam_policy.host_boundary[0].name == "recruiterreply-dev-isolated-host-boundary"

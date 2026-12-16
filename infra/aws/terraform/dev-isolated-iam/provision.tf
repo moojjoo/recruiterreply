@@ -162,8 +162,10 @@ locals {
         Action   = "ec2:RunInstances"
         Resource = "${local.ec2}:network-interface/*"
         Condition = {
-          BoolIfExists = { "ec2:AssociatePublicIpAddress" = "false" }
-          Null         = { "ec2:NetworkInterfaceID" = "true" }
+          # New interfaces have no supplied ID. Reject existing ENI IDs even
+          # when an explicit private-address flag accompanies the request.
+          Bool          = { "ec2:AssociatePublicIpAddress" = "false" }
+          StringNotLike = { "ec2:NetworkInterfaceID" = "eni-*" }
         }
       },
       {
