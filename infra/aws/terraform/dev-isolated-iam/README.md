@@ -1,0 +1,97 @@
+# Isolated Dev operator identities — RR-831
+
+**Review only. Creation remains on hold.** This separate bootstrap proposes
+two GitHub OIDC roles, their inline policies and a managed permissions
+boundary for the pilot host. The bootstrap has its own backend key,
+`recruiterreply/isolated-dev-iam/bootstrap.tfstate`, outside the pilot prefix.
+Neither operator manages this bootstrap or its state. There are no access
+keys, new OIDC providers, workflow changes or automatic execution paths.
+
+With `trusted_workflow_sha` unset the fresh plan is empty. The mocked
+40-character test value demonstrates plan shape only. Never use it for
+deployment. An independent administrator must review the exact reusable
+workflow commit, policies and bootstrap plan before any separate approval.
+Never reset the input to null to revoke access after provisioning.
+
+## Identity boundaries
+
+| Proposed role | Protected GitHub environment | Scope |
+| --- | --- | --- |
+| `recruiterreply-dev-isolated-provision` | `terraform-isolated-dev-provision` | Create and configure the reviewed pilot. Read/write only its state and lock. Normal lock release is the only object deletion grant. |
+| `recruiterreply-dev-isolated-recover` | `terraform-isolated-dev-recover` | List versions under the exact state-key prefix and read an explicitly named version of that one key. No current-state write, lock removal, infrastructure mutation or restoration. |
+
+Both trusts require the existing GitHub provider, STS audience, repository
+and owner IDs, main ref, environment subject and an exact
+[reusable workflow reference](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
+The expected future files are `.github/workflows/terraform-isolated-dev-provision.yml`
+and `.github/workflows/terraform-isolated-dev-recover.yml`. Each must be called
+by full commit SHA. No such job or environment is enabled here. Verify the
+actual token claims without printing tokens. Enforce main-only deployment
+branches, owner review, no administrator bypass and short sessions on both
+environments. The IAM role session ceiling is one hour.
+
+- The provisioner can create only the named host role with the independently
+  managed boundary. It can pass only that role to EC2. It cannot attach
+  the lifecycle policy, edit the boundary, or change operator trust.
+  The boundary limits host access to agent channels, approved image pulls,
+  three runtime secrets and uploads under the account's pilot backup prefix.
+- Host trust is restricted to EC2. The inline deny uses the
+  [EC2 role session identifier](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html)
+  formed from the role's unique ID and the pilot instance ID. Wrong or
+  missing values fail closed. Keep EC2-only trust and control every principal
+  that can pass the role or modify its trust. Session identity identifies the
+  credentials' origin and cannot establish where credentials are used.
+- The controller policy remains unattached. Lease requests require a present,
+  nonempty set of leading keys matching the pilot ID. There is no controller
+  or stop operation in this bootstrap.
+- Regional EC2 discovery can see shared inventory. Creation depends on tag
+  conditions, the pinned AMI, host profile, instance shape and encrypted disks.
+  Tagging through EC2 CreateTags is limited to resource creation. IAM alone
+  cannot enforce the exact Terraform graph, validate the contents of new
+  trust and bucket policies or prove subnet isolation. Verify the saved plan,
+  absence of colliding tags/names and absence of other operator grants.
+  Never use these roles as interactive administrative sessions.
+
+## Repeatable checks
+
+From this directory in a clean checkout with Terraform 1.14.3 and the
+committed provider locks, run the following plan-only checks.
+
+```bash
+set -euo pipefail
+for root in . ../envs/dev-isolated; do
+  terraform -chdir="$root" fmt -check -recursive
+  terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
+  terraform -chdir="$root" validate
+  terraform -chdir="$root" test
+done
+python3 verify.py
+```
+
+The final step requires the AWS CLI and an authorized read-only session for
+the reviewed account with caller identity, IAM SimulateCustomPolicy and
+Access Analyzer ValidatePolicy access. It uses policy JSON from the two
+mocked plan fixtures in memory. No state or secret values are required.
+Review every finding. The two audience suggestions were checked against
+single-valued StringEquals for `sts.amazonaws.com`. The simulator exercises
+selected action/resource pairs including the host boundary, lease keys,
+role passing, version reads, cross-environment state denials and launch
+constraints. It does not assume a role or make a live write.
+
+## Before requesting creation
+
+1. Recheck provider and OIDC claims, future workflow protections and effective
+   permissions, including resource policies, KMS, tag ownership and the ability
+   to create and release the exact lock. Confirm provider API dependencies
+   using a separately approved isolated validation path. Treat unexpected
+   denies, extra permissions or missing context as blockers.
+2. Review a separate five-create bootstrap plan under independent control.
+   Confirm neither the bootstrap nor the pilot state prefix has existing
+   unmanaged objects. Preserve default-workspace isolation and native locks.
+   No approval for this step is implied by merging source changes.
+3. Re-run the protected 21-create pilot review on the final main SHA.
+   Its existing workflow does not validate the bootstrap. Verify the exact
+   host boundary ARN and policy documents again. Follow the
+   [creation and recovery runbook](../../../../docs/ISOLATED_DEV_CREATION.md)
+   for separate approvals, plan integrity, cost controls and recovery.
+   No routing, Production, deletion or live restoration authority is granted.

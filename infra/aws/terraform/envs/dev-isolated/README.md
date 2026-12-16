@@ -47,7 +47,9 @@ resources.
 | 5 | Backup bucket, public access block, versioning, default encryption and TLS policy |
 | 2 | On-demand DynamoDB lease table with deletion protection and an unattached lifecycle policy |
 
-The host policy restricts requests to credentials issued to the pilot. It permits regional agent
+The host role requires the independently managed
+[operator bootstrap boundary](../../dev-isolated-iam/README.md). Its inline
+deny binds the EC2-only role session to the exact role and instance IDs. It permits regional agent
 channels, backend image pulls, runtime/proxy/signing secret reads and uploads
 under the new bucket's postgres prefix. No bootstrap or migration credentials,
 backup reads, Terraform access, start/stop or IAM administration are granted.
