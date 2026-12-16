@@ -1,10 +1,9 @@
 # RR-831 controlled creation and recovery
 
 **Decision on 2026-12-16 — HOLD.** The disconnected pilot passed plan review.
-The [IAM correction and bootstrap proposal](../infra/aws/terraform/dev-isolated-iam/README.md)
-addresses the simulation failures below. Creation remains blocked pending
-separate identity provisioning, effective permission checks and an approved
-execution path. This
+The five IAM bootstrap objects are deployed. The [pilot decision record](ISOLATED_DEV_PILOT_DECISION.md)
+documents the network-interface denial, recovery requirements and budget
+alert. Keep the callers inactive. This
 runbook grants no authority to provision, change permissions, delete, cut
 over traffic or touch Production. A Dev release command covers only the
 existing application deployment.
@@ -12,11 +11,11 @@ existing application deployment.
 [Issue #831](https://github.com/moojjoo/recruiterreply/issues/831) ·
 [Operating design](ISOLATED_DEV_DESIGN.md) ·
 [Terraform root](../infra/aws/terraform/envs/dev-isolated/README.md) ·
-[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49861367225)
+[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49880666369)
 
 ## Reviewed boundary
 
-The protected run at `03f2edf7e952b6adc7ce2a877c459429fa1f6f47` verified
+The protected run at `d73c64074ae843f8280c05f01c7933fc8088403e` verified
 21 creates, zero changes and zero destroys against the empty isolated prefix.
 It discarded the plan. Its digest identifies that review only. None of the
 21 resources has been accepted as deployed.
@@ -75,7 +74,7 @@ resource-policy, key-policy, session or live service behavior. See
 | Existing application deployer | Trust spans Dev, Test and Production. Simulation did not grant the tested pilot state writes or host role pass. Exclude this shared identity from creation and lifecycle access. |
 | Proposed host | With the fixture instance ARN, regional token and SSM channel checks passed. Resource-specific secret reads, backend image pulls and backup uploads returned explicit deny even for intended targets. Removing only the source-instance deny in an in-memory diagnostic control yielded the expected allows. This isolates the condition for investigation. Keep the source restriction in place. |
 | Proposed lifecycle policy | Simulated start/stop worked only on the fixture host. Termination and another host were denied. Lease reads and updates succeeded for the fixture key and failed for a different key. **Missing key context also passed.** Keep this policy unattached. |
-| Provisioner and recovery operator | The two main-only GitHub environments have owner review and no activation SHA. No dedicated IAM role was provisioned by this work. Effective creation and recovery permissions remain unverified. |
+| Provisioner and recovery operator | The two main-only GitHub environments have owner review and no activation SHA. Both roles were provisioned separately. Principal simulation blocked the private interface. Live sessions remain unverified. |
 
 Access Analyzer returned no findings for the two proposed identity policies
 or the session policy. That result does not resolve the simulation failures.
@@ -91,7 +90,7 @@ passed for intended host operations, wrong or absent sessions and correct,
 wrong, mixed and missing lease keys. These are proposed policy decisions,
 not live role tests.
 
-A separate disabled bootstrap defines provisioning and version-inspection
+The separately deployed bootstrap defines provisioning and version-inspection
 roles. The manual callers reference the reusable workflows from PR #897.
 Neither environment grants execution while its activation SHA is absent.
 Before granting access, revalidate both roots, inspect every trust and boundary
@@ -172,11 +171,11 @@ match the reusable workflow reference pinned in both callers,
 `03f2edf7e952b6adc7ce2a877c459429fa1f6f47`. The dispatch `expected_sha`
 must match the then-current reviewed main commit including the caller and
 its checked-out scripts. Repeat the audit on that commit before creation.
-The linked review above predates the callers and cannot authorize them.
+The linked review covers the caller commit but does not authorize execution.
 
 1. Review the [bootstrap](../infra/aws/terraform/dev-isolated-iam/README.md)
-   separately. Validate the five-create plan with the exact workflow pin.
-   Provisioning the identities requires independent approval. Verify the host
+   separately. Confirm zero drift with the exact workflow pin. Never rerun
+   the initial creation procedure. Verify the host
    boundary and effective role policies before enabling any caller. Rehearse
    recovery of a failed state write in restricted storage before first use.
    A hosted runner is ephemeral. Do not rely on its local files for recovery.

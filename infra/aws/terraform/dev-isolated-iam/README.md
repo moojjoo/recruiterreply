@@ -1,6 +1,6 @@
 # Isolated Dev operator identities — RR-831
 
-**Review only. Creation remains on hold.** This separate bootstrap proposes
+**Bootstrap deployed. Pilot on hold.** This separate bootstrap manages
 two GitHub OIDC roles, their inline policies and a managed permissions
 boundary for the pilot host. The bootstrap has its own backend key,
 `recruiterreply/isolated-dev-iam/bootstrap.tfstate`, outside the pilot prefix.
@@ -15,7 +15,7 @@ Never reset the input to null to revoke access after provisioning.
 
 ## Identity boundaries
 
-| Proposed role | Protected GitHub environment | Scope |
+| Deployed role | Protected GitHub environment | Scope |
 | --- | --- | --- |
 | `recruiterreply-dev-isolated-provision` | `terraform-isolated-dev-provision` | Create and configure the reviewed pilot. Read/write only its state and lock. Normal lock release is the only object deletion grant. |
 | `recruiterreply-dev-isolated-recover` | `terraform-isolated-dev-recover` | List versions under the exact state-key prefix and read an explicitly named version of that one key. No current-state write, lock removal, infrastructure mutation or restoration. |
@@ -85,14 +85,24 @@ selected action/resource pairs including the host boundary, lease keys,
 role passing, version reads, cross-environment state denials and launch
 constraints. It does not assume a role or make a live write.
 
-## Before requesting creation
+## Deployed operator checks
+
+Run `python3 -B verify_deployed.py` with IAM principal simulation access
+in the reviewed account. The script calls STS for account identity and the
+IAM simulator for both deployed roles. It never assumes an operator or calls
+EC2. Require the private-interface case to pass as well as the negative
+tests. See the [decision record](../../../../docs/ISOLATED_DEV_PILOT_DECISION.md)
+for the current blocker and service-side verification limits.
+
+## Before requesting pilot creation
 
 1. Recheck provider and OIDC claims, future workflow protections and effective
    permissions, including resource policies, KMS, tag ownership and the ability
    to create and release the exact lock. Confirm provider API dependencies
    using a separately approved isolated validation path. Treat unexpected
    denies, extra permissions or missing context as blockers.
-2. Review a separate five-create bootstrap plan under independent control.
+2. Verify the existing five-object bootstrap has no drift with the approved
+   reusable workflow pin `03f2edf7e952b6adc7ce2a877c459429fa1f6f47`.
    Confirm neither the bootstrap nor the pilot state prefix has existing
    unmanaged objects. Preserve default-workspace isolation and native locks.
    No approval for this step is implied by merging source changes.
