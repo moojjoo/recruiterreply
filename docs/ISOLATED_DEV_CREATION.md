@@ -1,6 +1,6 @@
 # RR-831 controlled creation and recovery
 
-**Decision on 2026-12-15 — HOLD.** The disconnected pilot passed plan review.
+**Decision on 2026-12-16 — HOLD.** The disconnected pilot passed plan review.
 The [IAM correction and bootstrap proposal](../infra/aws/terraform/dev-isolated-iam/README.md)
 addresses the simulation failures below. Creation remains blocked pending
 separate identity provisioning, effective permission checks and an approved
@@ -12,11 +12,11 @@ existing application deployment.
 [Issue #831](https://github.com/moojjoo/recruiterreply/issues/831) ·
 [Operating design](ISOLATED_DEV_DESIGN.md) ·
 [Terraform root](../infra/aws/terraform/envs/dev-isolated/README.md) ·
-[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49674972889)
+[Protected review](https://github.com/moojjoo/recruiterreply/actions/runs/49861367225)
 
 ## Reviewed boundary
 
-The protected run at `671c2dc332d6e244d5ec38ea9dfca18a72237070` verified
+The protected run at `03f2edf7e952b6adc7ce2a877c459429fa1f6f47` verified
 21 creates, zero changes and zero destroys against the empty isolated prefix.
 It discarded the plan. Its digest identifies that review only. None of the
 21 resources has been accepted as deployed.
@@ -75,7 +75,7 @@ resource-policy, key-policy, session or live service behavior. See
 | Existing application deployer | Trust spans Dev, Test and Production. Simulation did not grant the tested pilot state writes or host role pass. Exclude this shared identity from creation and lifecycle access. |
 | Proposed host | With the fixture instance ARN, regional token and SSM channel checks passed. Resource-specific secret reads, backend image pulls and backup uploads returned explicit deny even for intended targets. Removing only the source-instance deny in an in-memory diagnostic control yielded the expected allows. This isolates the condition for investigation. Keep the source restriction in place. |
 | Proposed lifecycle policy | Simulated start/stop worked only on the fixture host. Termination and another host were denied. Lease reads and updates succeeded for the fixture key and failed for a different key. **Missing key context also passed.** Keep this policy unattached. |
-| Provisioner and recovery operator | No dedicated isolated creation role or GitHub creation environment was identified. No approved recovery identity was demonstrated. Effective creation and recovery permissions remain unverified. |
+| Provisioner and recovery operator | The two main-only GitHub environments have owner review and no activation SHA. No dedicated IAM role was provisioned by this work. Effective creation and recovery permissions remain unverified. |
 
 Access Analyzer returned no findings for the two proposed identity policies
 or the session policy. That result does not resolve the simulation failures.
@@ -92,8 +92,8 @@ wrong, mixed and missing lease keys. These are proposed policy decisions,
 not live role tests.
 
 A separate disabled bootstrap defines provisioning and version-inspection
-roles. The reusable workflows are prepared for review. Their callers, AWS roles
-and protected environments have not been enabled.
+roles. The manual callers reference the reusable workflows from PR #897.
+Neither environment grants execution while its activation SHA is absent.
 Before granting access, revalidate both roots, inspect every trust and boundary
 and verify effective permissions in an approved isolated setting. Require the
 exact new SHA and fresh protected evidence. No live state restoration or
@@ -148,10 +148,31 @@ at $0.005/hour. Exclude that from this decision.
 
 ## Prepared workflow contract
 
-**Disabled pending independent authorization.** These reusable workflows have
-no manual, push or pull request trigger. They do not create the IAM bootstrap.
-No caller, environment or role is activated by merging them. The application
-release command cannot approve a pilot creation.
+**Hold pending independent authorization.** Merging the manual callers adds
+dispatch entries only. Neither the application release command nor a dispatch
+grants permission to create resources. Do not dispatch either caller as a test.
+
+| Manual caller | Protected environment | Additional required input |
+| --- | --- | --- |
+| [Creation request](../.github/workflows/terraform-isolated-dev-request-provision.yml) | `terraform-isolated-dev-provision` | `review_run_id` |
+| [State inspection request](../.github/workflows/terraform-isolated-dev-request-recover.yml) | `terraform-isolated-dev-recover` | `version_id` |
+
+Both environments allow only the `main` branch, require review by the repository
+owner and disable administrator bypass. The solo owner can review their own
+dispatch. This is a manual gate, not independent second-person review.
+The environments contain no secrets or variables. Verify this configuration
+from an authorized operator checkout before considering any activation.
+
+```bash
+bash .github/scripts/verify-isolated-dev-environments.sh
+```
+
+Keep the two commit identities distinct. The IAM `trusted_workflow_sha` must
+match the reusable workflow reference pinned in both callers,
+`03f2edf7e952b6adc7ce2a877c459429fa1f6f47`. The dispatch `expected_sha`
+must match the then-current reviewed main commit including the caller and
+its checked-out scripts. Repeat the audit on that commit before creation.
+The linked review above predates the callers and cannot authorize them.
 
 1. Review the [bootstrap](../infra/aws/terraform/dev-isolated-iam/README.md)
    separately. Validate the five-create plan with the exact workflow pin.
@@ -159,10 +180,11 @@ release command cannot approve a pilot creation.
    boundary and effective role policies before enabling any caller. Rehearse
    recovery of a failed state write in restricted storage before first use.
    A hosted runner is ephemeral. Do not rely on its local files for recovery.
-2. A future reviewed manual caller must use the repository owner's identity,
+2. Each reviewed manual caller must use the repository owner's identity,
    main, a first run attempt and a full commit reference to the reusable
    workflow matching `trusted_workflow_sha`. The separate main-only protected
-   environments must require review, disable bypass and set
+   environments must require review and disable bypass. Only after separate
+   approval, set the selected environment variable
    `RR831_APPROVED_MAIN_SHA` to the exact caller SHA for that window only.
    Verify no repository or organization variable supplies a fallback. Clear
    the environment authorization when the window ends. Never accept arbitrary
@@ -208,7 +230,7 @@ then from the repo root run the following offline contracts.
 ```bash
 python3 -B .github/scripts/tests/test_isolated_dev.py
 node --test .github/scripts/tests/terraform-readonly-dev-isolated.test.cjs .github/scripts/tests/reusable-workflow-permissions.test.cjs
-actionlint .github/workflows/terraform-isolated-dev-{provision,recover}.yml
+actionlint .github/workflows/terraform-isolated-dev-*.yml
 ```
 
 The tests substitute every external command in the execution path. They

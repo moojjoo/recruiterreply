@@ -1,0 +1,32 @@
+name: Request isolated Dev state inspection
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      version_id:
+        description: Explicit isolated state version ID to inspect
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.actor_id == '6118065' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == inputs.expected_sha &&
+      github.run_attempt == 1
+    permissions:
+      contents: read
+      id-token: write
+    # Match the reusable workflow pin in the separately approved IAM bootstrap.
+    uses: moojjoo/recruiterreply/.github/workflows/terraform-isolated-dev-recover.yml@03f2edf7e952b6adc7ce2a877c459429fa1f6f47
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      version_id: ${{ inputs.version_id }}

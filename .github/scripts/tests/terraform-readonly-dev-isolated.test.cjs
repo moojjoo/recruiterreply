@@ -305,3 +305,31 @@ test('operator workflows require dedicated protected callers and pass the offlin
   const result = spawnSync('python3', ['-B', path.join(__dirname, 'test_isolated_dev.py')], {encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('manual pilot callers pin the reviewed operator workflows and restrict dispatch and permissions', () => {
+  const pin = '03f2edf7e952b6adc7ce2a877c459429fa1f6f47';
+  for (const [mode, field] of [['provision', 'review_run_id'], ['recover', 'version_id']]) {
+    const caller = fs.readFileSync(
+      path.resolve(__dirname, `../../workflows/terraform-isolated-dev-request-${mode}.yml`), 'utf8',
+    );
+    assert.deepEqual(caller.match(/^  [\w-]+:/gm), ['  workflow_dispatch:', `  ${mode}:`]);
+    assert.deepEqual(caller.match(/^      [\w-]+:/gm), [
+      '      expected_sha:', `      ${field}:`, '      contents:',
+      ...(mode === 'provision' ? ['      actions:', '      issues:'] : []),
+      '      id-token:', '      expected_sha:', `      ${field}:`,
+    ]);
+    assert.equal(caller.match(/required: true\n        type: string/g)?.length, 2);
+    assert.match(caller, /^permissions: \{\}$/m);
+    assert.deepEqual(caller.match(/^      .*: write$/gm), ['      id-token: write']);
+    assert.ok(caller.includes(`uses: moojjoo/recruiterreply/.github/workflows/terraform-isolated-dev-${mode}.yml@${pin}\n`));
+    assert.doesNotMatch(caller, /secrets:|steps:|runs-on:|environment:|concurrency:/);
+    const guard = caller.split('    if: >-\n')[1].split('\n    permissions:')[0].trim();
+    assert.deepEqual(guard.split(/\s+&&\s+/), [
+      "github.repository == 'moojjoo/recruiterreply'", "github.actor_id == '6118065'",
+      "github.ref == 'refs/heads/main'", 'github.sha == inputs.expected_sha', 'github.run_attempt == 1',
+    ]);
+    for (const key of ['expected_sha', field]) {
+      assert.ok(caller.includes(key + ': ${{ inputs.' + key + ' }}\n'));
+    }
+  }
+});
