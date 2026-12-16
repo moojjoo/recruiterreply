@@ -19,7 +19,7 @@ using RecruiterReply.Models;
 namespace RecruiterReply.Tests.Controllers;
 
 // Over HTTP so authorization, the feature flag, reviewer gating and tenant isolation are tested together.
-public class SupportControllerTests
+public partial class SupportControllerTests
 {
     private static readonly Guid CustomerA = Guid.NewGuid();
     private static readonly Guid CustomerB = Guid.NewGuid();
@@ -160,20 +160,21 @@ public class SupportControllerTests
             _client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         }
 
-        public static async Task<SupportHost> StartAsync(bool enabled, int maxOpen = 5)
+        public static async Task<SupportHost> StartAsync(bool enabled, int maxOpen = 5, TimeProvider? time = null, string? reviewerIds = null)
         {
-            var builder = WebApplication.CreateBuilder();
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
+            builder.Configuration.Sources.Clear();
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["SupportAgent:Enabled"] = enabled.ToString(),
-                ["SupportAgent:ReviewerUserIds"] = Reviewer.ToString(),
+                ["SupportAgent:ReviewerUserIds"] = reviewerIds ?? Reviewer.ToString(),
                 ["SupportAgent:MaxOpenTicketsPerUser"] = maxOpen.ToString(),
             });
             var databaseName = Guid.NewGuid().ToString();
             builder.Services.AddDbContext<RecruiterReplyDbContext>(o => o.UseInMemoryDatabase(databaseName));
-            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<TimeProvider>(time ?? TimeProvider.System);
             builder.Services.AddSupportAgent(builder.Configuration);
             builder.Services.AddRateLimiter(o => o.AddPolicy("support-tickets", _ =>
                 System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("test")));
@@ -212,10 +213,13 @@ public class SupportControllerTests
         public Task<HttpResponseMessage> PostTicketAsync(Guid? userId, string message) =>
             SendAsync(HttpMethod.Post, "/api/support/tickets", userId, new CreateSupportTicketRequest { Message = message });
 
-        public Task<HttpResponseMessage> PostReviewAsync(Guid userId, Guid id, SupportReviewRequest body) =>
+        public Task<HttpResponseMessage> PostReviewAsync(Guid? userId, Guid id, SupportReviewRequest body) =>
             SendAsync(HttpMethod.Post, $"/api/support/review/{id}", userId, body);
 
-        public Task<HttpResponseMessage> GetAsync(Guid userId, string path) => SendAsync(HttpMethod.Get, path, userId);
+        public Task<HttpResponseMessage> PostRawTicketAsync(Guid userId, object body) =>
+            SendAsync(HttpMethod.Post, "/api/support/tickets", userId, body);
+
+        public Task<HttpResponseMessage> GetAsync(Guid? userId, string path) => SendAsync(HttpMethod.Get, path, userId);
 
         public Task<List<SupportTicketEntity>> TicketsAsync() => WithDbAsync(db => db.SupportTickets.AsNoTracking().ToListAsync());
 
