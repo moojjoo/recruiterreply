@@ -92,7 +92,8 @@ wrong, mixed and missing lease keys. These are proposed policy decisions,
 not live role tests.
 
 A separate disabled bootstrap defines provisioning and version-inspection
-roles. Their protected workflows and environments have not been provisioned.
+roles. The reusable workflows are prepared for review. Their callers, AWS roles
+and protected environments have not been enabled.
 Before granting access, revalidate both roots, inspect every trust and boundary
 and verify effective permissions in an approved isolated setting. Require the
 exact new SHA and fresh protected evidence. No live state restoration or
@@ -103,7 +104,7 @@ shared-state access is authorized.
 | Principal | Required boundary and tests |
 | --- | --- |
 | Creation job | Dedicated short-lived GitHub OIDC session for this repository and a new owner-reviewed main-only environment. Pin the trusted workflow, account, region and SHA. Disable bypass. No shared deployment credentials, persistent keys or local admin fallback. |
-| State access | Follow the [S3 backend contract](https://developer.hashicorp.com/terraform/language/backend/s3). Limit listing to isolated workspace discovery and the required prefix. Get/Put only the exact state and lock keys. Delete only the lock key for normal release. Deny state/version deletion, restoration, migration and all shared keys. Test lock acquisition and release permissions by simulation only during preparation. |
+| State access | Follow the [S3 backend contract](https://developer.hashicorp.com/terraform/language/backend/s3). Limit object and version listings to the isolated prefix and backend discovery paths. Get/Put only the exact state and lock keys. Delete only the lock key for normal release. Deny state/version deletion, restoration, migration and all shared keys. Test lock acquisition and release permissions by simulation only during preparation. |
 | Infrastructure writes | Map provider reads, creation, configuration and tagging to the exact reviewed objects. Pin AMI, AZ, subnet, security group, storage encryption and new-resource tags where supported. Limit IAM names and enforce an independently controlled permissions boundary on new roles. Pass only the pilot host role to EC2. Forbid arbitrary role/policy attachment, changes to the boundary or provisioner, trust expansion, role chaining, shared resources, route edits and destructive actions. Review any required unscoped calls individually. |
 | Recovery | Separate time-limited owner-approved operator for inventory, encrypted evidence and version-specific state recovery. Keep normal writes disabled during recovery. Validate read access to prior isolated versions and deny shared state, live data, destructive operations and unrelated KMS keys. |
 | Runtime | Host, deployment, future controller and maintenance roles receive no Terraform state permissions. Check role passing, SSM issuers, backup bucket/TLS policy, KMS grants and access to other environments. Controller attachment, credentials, DB bootstrap and network access require later review. |
@@ -145,10 +146,80 @@ at $0.005/hour. Exclude that from this decision.
   estimate after the first billing day and first full month. Unknown or
   growing usage pauses expansion. Never automate deletion for cost control.
 
+## Prepared workflow contract
+
+**Disabled pending independent authorization.** These reusable workflows have
+no manual, push or pull request trigger. They do not create the IAM bootstrap.
+No caller, environment or role is activated by merging them. The application
+release command cannot approve a pilot creation.
+
+1. Review the [bootstrap](../infra/aws/terraform/dev-isolated-iam/README.md)
+   separately. Validate the five-create plan with the exact workflow pin.
+   Provisioning the identities requires independent approval. Verify the host
+   boundary and effective role policies before enabling any caller. Rehearse
+   recovery of a failed state write in restricted storage before first use.
+   A hosted runner is ephemeral. Do not rely on its local files for recovery.
+2. A future reviewed manual caller must use the repository owner's identity,
+   main, a first run attempt and a full commit reference to the reusable
+   workflow matching `trusted_workflow_sha`. The separate main-only protected
+   environments must require review, disable bypass and set
+   `RR831_APPROVED_MAIN_SHA` to the exact caller SHA for that window only.
+   Verify no repository or organization variable supplies a fallback. Clear
+   the environment authorization when the window ends. Never accept arbitrary
+   Terraform flags, plans, credentials, state keys or role names.
+3. Both callers need contents read and OIDC token write. The
+   [provisioning job](../.github/workflows/terraform-isolated-dev-provision.yml)
+   additionally needs actions read and issues read. Pass `expected_sha` and
+   `review_run_id` from a successful first-attempt manual pilot audit of the
+   same SHA within 24 hours. The workflow verifies the actual job and step.
+   Confirm versioning, bucket owner, tag uniqueness and no multipart uploads
+   or competing writers independently. S3's
+   [multipart listing](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html)
+   has no prefix condition key. Do not widen the operator policy for this.
+4. The [execution guard](../.github/scripts/isolated_dev.py) checks the
+   current main SHA before authentication and again before creation. It
+   checks account and STS session, current objects, state history and the
+   exact host permissions boundary. Only noncurrent native lock objects
+   and their delete markers may remain. Conflicts and truncated listings
+   stop execution. The pilot, recovery and audit jobs share one concurrency
+   group. This does not exclude independent AWS writers.
+5. A future owner approval is a new, unedited issue #831 comment exactly
+   matching the one-time challenge in the live job log. It binds run ID,
+   main SHA, plan SHA-256, account, region, key, count, cost and expiry.
+   The ten-minute interval begins when the plan passes validation. Never
+   approve from an old log. The runner polls every 15 seconds. Posting
+   `/cancel-dev-pilot 831` during the interval vetoes approval if observed
+   before execution. Cancellation cannot undo a started operation.
+   The plan stays in private runner memory-backed storage. No plan crosses
+   jobs or appears in artifacts. The job rechecks the owner decision,
+   history, commit and digest, executes only the saved plan with native
+   locking and compares all resulting addresses. An interrupted or failed
+   operation requires manual recovery, never a rerun.
+6. The separate [inspection job](../.github/workflows/terraform-isolated-dev-recover.yml)
+   accepts only `expected_sha` and an explicit `version_id` of the isolated
+   state. It verifies the returned version and reports only serial, block
+   count and content digest. It cannot restore, overwrite or clear a lock.
+
+### Validation before activation
+
+Run the [IAM checks](../infra/aws/terraform/dev-isolated-iam/README.md),
+then from the repo root run the following offline contracts.
+
+```bash
+python3 -B .github/scripts/tests/test_isolated_dev.py
+node --test .github/scripts/tests/terraform-readonly-dev-isolated.test.cjs .github/scripts/tests/reusable-workflow-permissions.test.cjs
+actionlint .github/workflows/terraform-isolated-dev-{provision,recover}.yml
+```
+
+The tests substitute every external command in the execution path. They
+exercise rejection and approval handling without performing an apply.
+Live OIDC assumption, lock operations, provider write permissions, emergency
+state preservation and post-creation health still need independent validation.
+
 ## Controlled creation window
 
-This sequence is for a **future separately authorized** operation. There
-is currently no approved write workflow. The audit workflow must stay read-only.
+This sequence is for a **future separately authorized** operation. No
+write caller is authorized. The audit workflow must stay read-only.
 
 1. **Owner and operator** record change window, approver, rollback lead,
    expected runtime, spend limit, approved emergency stop path and recovery
@@ -168,11 +239,11 @@ is currently no approved write workflow. The audit workflow must stay read-only.
    reviewed configuration with the execution identity. Require the full
    allowlist and checks again, no drift, imports, moves, deferred work,
    changes or destroys. Review unknown values and prove references cannot
-   select shared resources. Keep the binary encrypted and short-lived in
-   restricted storage. Never post it, state, credentials or raw JSON to GitHub.
+   select shared resources. Keep the binary short-lived in private memory-backed
+   storage on an isolated runner. Require encrypted storage for any spill. Never post it, state, credentials or raw JSON to GitHub.
 4. **Owner** explicitly approve the exact creation scope, SHA, saved plan
    digest, account, region, state key, estimated spend and time window.
-   **Operator** verify signature/provenance, hash and current SHA again.
+   **Operator** verify trusted run provenance, hash and current SHA again.
    Recheck state lineage/serial or initial absence and absence of competing
    operations. If anything changed, discard approval and repeat review.
    Only the approved saved plan may execute, once, with locking enabled.

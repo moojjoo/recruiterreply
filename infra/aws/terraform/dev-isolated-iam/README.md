@@ -5,7 +5,7 @@ two GitHub OIDC roles, their inline policies and a managed permissions
 boundary for the pilot host. The bootstrap has its own backend key,
 `recruiterreply/isolated-dev-iam/bootstrap.tfstate`, outside the pilot prefix.
 Neither operator manages this bootstrap or its state. There are no access
-keys, new OIDC providers, workflow changes or automatic execution paths.
+keys, new OIDC providers or automatic execution paths.
 
 With `trusted_workflow_sha` unset the fresh plan is empty. The mocked
 40-character test value demonstrates plan shape only. Never use it for
@@ -23,13 +23,20 @@ Never reset the input to null to revoke access after provisioning.
 Both trusts require the existing GitHub provider, STS audience, repository
 and owner IDs, main ref, environment subject and an exact
 [reusable workflow reference](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
-The expected future files are `.github/workflows/terraform-isolated-dev-provision.yml`
-and `.github/workflows/terraform-isolated-dev-recover.yml`. Each must be called
-by full commit SHA. No such job or environment is enabled here. Verify the
+The [provisioning](../../../../.github/workflows/terraform-isolated-dev-provision.yml)
+and [version inspection](../../../../.github/workflows/terraform-isolated-dev-recover.yml)
+workflows are reusable only. Each requires a separately reviewed caller
+pinned to the full workflow commit SHA. No caller is enabled here. Verify the
 actual token claims without printing tokens. Enforce main-only deployment
 branches, owner review, no administrator bypass and short sessions on both
 environments. The IAM role session ceiling is one hour.
 
+- The provisioner can list objects and versions only under the pilot
+  prefix and the explicit backend discovery prefixes. Version metadata is
+  needed to reject prior state hidden by a delete marker. Version content
+  access belongs to the recovery role. The independent operator must check
+  multipart uploads because S3 does not support restricting that list action
+  by prefix. Neither role has bucket-wide multipart inventory access.
 - The provisioner can create only the named host role with the independently
   managed boundary. It can pass only that role to EC2. It cannot attach
   the lifecycle policy, edit the boundary, or change operator trust.
