@@ -26,7 +26,7 @@ and owner IDs, main ref, environment subject and an exact
 The [provisioning](../../../../.github/workflows/terraform-isolated-dev-provision.yml)
 and [version inspection](../../../../.github/workflows/terraform-isolated-dev-recover.yml)
 workflows are reusable only. Each requires a separately reviewed caller
-pinned to the full workflow commit SHA. No caller is enabled here. Verify the
+pinned to the full workflow commit SHA. The manual callers pin the reusable workflows. Both environments remain inactive. Verify the
 actual token claims without printing tokens. Enforce main-only deployment
 branches, owner review, no administrator bypass and short sessions on both
 environments. The IAM role session ceiling is one hour.

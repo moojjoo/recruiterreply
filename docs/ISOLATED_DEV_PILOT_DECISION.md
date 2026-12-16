@@ -99,7 +99,8 @@ Never force, terminate, detach or restart under stop authority.
 The earlier CloudShell synthetic decryption proof used a separately held
 private key under the same AWS administrator. Rechecking the encrypted
 bootstrap test object's version, encryption and SHA-256 passed. Offline
-backup and recovery tests passed. Keep a protected copy of the private key
+backup and recovery tests passed. The [synthetic rehearsal](ISOLATED_DEV_RECOVERY_REHEARSAL.md)
+checks process exit and ciphertext integrity on one machine. Keep a protected copy of the private key
 outside CloudShell. Neither IAM login nor the public recipient can decrypt
 the backup. The bootstrap exercise does not cover hosted pilot failures.
 The pilot prefix had no versions, delete markers or pending uploads. Rehearse

@@ -333,3 +333,9 @@ test('manual pilot callers pin the reviewed operator workflows and restrict disp
     }
   }
 });
+
+test('synthetic first-write recovery verifies ciphertext after the writer exits', () => {
+  const suite = path.resolve(__dirname, '../../../tests/offline/test_isolated_dev_recovery.py');
+  const result = spawnSync('python3', ['-I', '-B', suite], {encoding: 'utf8', timeout: 30000});
+  assert.equal(result.status, 0, result.stderr);
+});
