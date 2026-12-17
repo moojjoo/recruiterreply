@@ -14,7 +14,7 @@ test('pull request changes reach the trusted workflow without pull_request_targe
   const watched = JSON.parse(workflow.match(/workflow_run:\s*\n\s*workflows: (\[.*\])/)[1]);
   assert.ok(watched.includes(name));
   assert.match(signal, /^  pull_request:$/m);
-  for (const type of ['opened', 'ready_for_review', 'synchronize', 'reopened', 'labeled', 'converted_to_draft']) {
+  for (const type of ['opened', 'ready_for_review', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled', 'converted_to_draft']) {
     assert.match(signal, new RegExp(`types: \\[.*\\b${type}\\b.*\\]`));
   }
 });
@@ -27,7 +27,7 @@ test('the pull request signal is unprivileged and passes on no PR content', () =
 
 test('trusted workflow accepts owner commands and serializes asynchronous reevaluation', () => {
   assert.match(workflow, /issue_comment:\s*\n\s*types: \[created\]/);
-  assert.match(workflow, /concurrency:[\s\S]*cancel-in-progress: true/);
+  assert.match(workflow, /concurrency:[\s\S]*cancel-in-progress: false/);
   assert.match(workflow, /context\.payload\.comment\?\.user\?\.login !== ownerLogin/);
   const untrustedBranch = workflow.match(/if \(context\.payload\.comment\?\.user\?\.login !== ownerLogin\) \{([\s\S]*?)\} else if/);
   assert.ok(untrustedBranch && !/\bcontinue\b/.test(untrustedBranch[1]));
@@ -94,4 +94,102 @@ test('closing links opt in through the shared tested helper, with the repository
   const optIn = workflow.indexOf('executeDevOptIn(full');
   const label = workflow.indexOf("labels: ['execute-dev']");
   assert.ok(optIn >= 0 && label > optIn);
+});
+
+// Exercise the actual trusted github-script step with offline API responses.
+async function evaluate({file = 'README.md', scope = true, fork = false, command, reject = false, count = 1, delayed = false, revoke = false, dispatchError = false, otherPr = false} = {}) {
+  const owner = 'owner', repo = 'repo', sha = 'a'.repeat(40);
+  const pr = {
+    number: 920, state: 'open', draft: false, labels: [], changed_files: count,
+    head: {sha, ref: 'codex/topic', repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}},
+    base: {ref: 'main'},
+    body: (scope ? '/execute 831\nRefs #831\n' : '') +
+      '## Implementation evidence\nCommit passed workflow tests locally.\n## Acceptance criteria\n- [x] Tested'
+  };
+  const context = {repo: {owner, repo}, eventName: 'workflow_run', payload: {
+    workflow_run: {event: 'pull_request', head_sha: sha, pull_requests: fork ? [] : [{number: pr.number}]}
+  }};
+  const created_at = new Date(Date.now() - 10000).toISOString();
+  if (command) {
+    context.eventName = 'issue_comment';
+    context.payload = {issue: {number: pr.number, pull_request: {}}, comment: {user: {login: owner}, body: command, created_at}};
+  }
+  const events = [];
+  const checks = ['verify','test','CodeQL required gate','Analyze (javascript-typescript)','Analyze (csharp)']
+    .map(name => ({name, status: 'completed', conclusion: 'success', head_sha: sha}));
+  const comments = [];
+  const prior = {name: 'PR readiness policy', app: {id:15368}, external_id: 'readiness:owner/repo:' + (otherPr ? 919 : 920) + ':' + sha,
+    head_sha: sha, started_at: new Date(Date.parse(created_at) + (delayed ? 1000 : -1000)).toISOString()};
+  const github = {
+    paginate: method => method(),
+    graphql: async query => {
+      if (query.includes('enablePullRequestAutoMerge')) return events.push('auto');
+      return {repository: {pullRequest: {id: 'PR', reviewThreads: {nodes: []}}}};
+    },
+    rest: {
+      repos: {get: () => ({data: {owner: {login: owner}}})},
+      pulls: {
+        list: () => [pr], get: () => ({data: pr}), listFiles: () => [{filename: file, status: 'modified'}],
+        listReviews: () => ({data: []}),
+        merge: input => {
+          events.push('merge:' + input.sha);
+          if (reject) throw new Error('protected');
+          return {data: {merged: true}};
+        }
+      },
+      issues: {get: () => ({data: {}}), listComments: () => {
+        const latest = [...comments];
+        if (revoke && comments.length) latest.push({user:{login:owner}, body:'/revoke-execute-dev 831', created_at:new Date().toISOString()});
+        return latest;
+      }, addLabels() {}, createComment: ({body}) => comments.push({user:{login:'github-actions[bot]'}, body})},
+      checks: {
+        listForRef: input => ({data: {check_runs: command && input.check_name ? [prior] : checks}}),
+        update: input => {
+          assert.equal(otherPr, false, 'must never reuse another PR check at the same SHA');
+          github.rest.checks.create(input);
+        },
+        create: input => {
+          assert.equal(input.name, 'PR readiness policy');
+          assert.equal(input.head_sha, sha);
+          events.push(input.conclusion);
+        }
+      },
+      actions: {createWorkflowDispatch: input => {
+        if (dispatchError) throw new Error('dispatch failed');
+        events.push(input.workflow_id);
+      }}
+    }
+  };
+  const script = workflow.split('          script: |\n')[1].replace(/^            /gm, '');
+  const run = new Function('github', 'context', 'core', 'require', 'return (async () => {\n' + script + '\n})();');
+  const localRequire = name => require(path.resolve(__dirname, '../../..', name));
+  await run(github, context, {notice() {}, warning() {}, error() { events.push('error'); }}, localRequire);
+  return events;
+}
+
+test('routine PRs keep automatic merging without an owner command', async () => {
+  for (const file of ['README.md', 'frontend/src/App.tsx']) {
+    assert.deepEqual(await evaluate({file}), ['success', 'auto']);
+  }
+});
+
+test('unmanaged, fork and incomplete file lists publish a blocking check', async () => {
+  for (const input of [{scope:false}, {fork:true}, {count:2}]) {
+    assert.deepEqual(await evaluate(input), ['failure']);
+  }
+});
+
+test('#920 with green CI needs its own authorization before protected merge', async () => {
+  const file = '.github/workflows/isolated-dev-recovery-writer.yml';
+  for (const command of [undefined, '/execute-dev 709', '/revoke-execute-dev 831']) {
+    assert.deepEqual(await evaluate({file, command}), ['failure']);
+  }
+  const command = '/execute-dev 831';
+  for (const state of [{delayed:true}, {revoke:true}, {otherPr:true}]) {
+    assert.deepEqual(await evaluate({file, command, ...state}), ['failure']);
+  }
+  const merge = 'merge:' + 'a'.repeat(40);
+  assert.deepEqual(await evaluate({file, command}), ['success', merge, 'build.yml']);
+  assert.deepEqual(await evaluate({file, command, dispatchError:true}), ['success', merge, 'error']);
+  assert.deepEqual(await evaluate({file, command, reject:true}), ['success', merge, 'failure']);
 });

@@ -114,3 +114,12 @@ Keep the existing Dev acceptance and reconciliation workflow for changes whose a
 - `/execute prod` requires a separate owner command and promotes the approved immutable SHA; never promote it automatically.
 - If required GitHub rules/settings cannot be verified through repository permissions, validate them in repository Settings before claiming enforcement.
 
+
+### Required PR readiness on main (#923)
+
+The main ruleset requires `PR readiness policy` from GitHub Actions (app 15368) alongside verify, test, the CodeQL gate and code scanning. Keep zero required approving reviews and an empty bypass list. GitHub identifies the Actions app, not an individual workflow. Reserve the check name for Execute PR Automation and treat workflow changes as high risk.
+
+- Use an issue-linked managed branch or add `/execute <issue>` on a separate PR body line alongside the issue marker. A bare `Refs` line does not opt in. Complete the implementation evidence and acceptance checklist. Routine changes proceed automatically after successful checks. The trusted Dependabot patch/minor allowlist and major-update approval rules still apply.
+- For high-risk changes, wait for the readiness check on the final head, review that head and issue the owner command described above. Authorization is checked at evaluation time. A rejected protected merge must return to a blocking result. After correcting a blocker, comment on the PR to request reevaluation. A new head requires a fresh grant.
+- Missing scope, incomplete file lists and forks cannot obtain a pass. Import reviewed fork contributions onto a repository branch. Never run contributor code in the trusted job.
+- If the check is missing or stale, inspect PR Automation Signal and Execute PR Automation for the exact head. Correct the PR metadata or rerun the signal. During an outage, pause merges and open an incident issue. Restore the trusted publisher, verify a blocked and an eligible case, and record the ruleset audit before resuming. Any emergency ruleset change requires separate owner approval. Do not use an administrator merge to skip the gate.
