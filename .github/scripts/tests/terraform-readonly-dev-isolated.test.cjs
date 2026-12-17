@@ -340,9 +340,8 @@ test('synthetic first-write recovery verifies ciphertext after the writer exits'
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('synthetic rehearsal is owner-only, gated before AWS and limited to one create-only object', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-rehearsal.yml'), 'utf8');
-  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_dispatch:', '  synthetic-writer:']);
+function assertSyntheticWriter(source, trigger) {
+  assert.deepEqual(source.match(/^  [\w-]+:/gm), [`  ${trigger}:`, '  synthetic-writer:']);
   assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
   assert.match(source, /^permissions: \{\}$/m);
   assert.match(source, /environment: isolated-dev-recovery-rehearsal/);
@@ -367,6 +366,31 @@ test('synthetic rehearsal is owner-only, gated before AWS and limited to one cre
     Resource: 'arn:aws:s3:::recruiterreply-terraform-state-178522450316/rr831-recovery/pilot-synthetic/${{ github.run_id }}.age',
     Condition: {StringEquals: {'s3:x-amz-server-side-encryption': 'AES256', 's3:if-none-match': '*'}},
   }]);
+}
+
+test('reusable synthetic writer requires the reviewed caller and helper and has no active caller', () => {
+  const directory = path.resolve(__dirname, '../../workflows');
+  const name = 'isolated-dev-recovery-writer.yml';
+  const source = fs.readFileSync(path.join(directory, name), 'utf8');
+  assertSyntheticWriter(source, 'workflow_call');
+  const guard = source.split('    environment:')[0];
+  assert.ok(guard.includes("github.event_name == 'workflow_dispatch' &&"));
+  assert.ok(guard.includes("github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-rehearsal.yml@refs/heads/main' &&"));
+  assert.ok(guard.includes('github.sha == inputs.expected_sha &&'));
+  assert.doesNotMatch(source, /secrets:|secrets\.|write-all/);
+  const helper = '.github/scripts/synthetic_recovery.py';
+  const hash = require('node:crypto').createHash('sha256')
+    .update(fs.readFileSync(path.resolve(__dirname, '../../..', helper))).digest('hex');
+  const check = source.indexOf(`echo '${hash}  ${helper}' | sha256sum -c -`);
+  assert.ok(check > source.indexOf('actions/checkout@') && check < source.indexOf('synthetic_recovery.py preflight'));
+  for (const file of fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file))) {
+    assert.ok(!fs.readFileSync(path.join(directory, file), 'utf8').includes(name), file);
+  }
+});
+
+test('synthetic rehearsal is owner-only, gated before AWS and limited to one create-only object', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-rehearsal.yml'), 'utf8');
+  assertSyntheticWriter(source, 'workflow_dispatch');
   const result = spawnSync('python3', ['-I', '-B', path.join(__dirname, 'test_synthetic_recovery.py')],
     {encoding: 'utf8', timeout: 30000});
   assert.equal(result.status, 0, result.stderr);
