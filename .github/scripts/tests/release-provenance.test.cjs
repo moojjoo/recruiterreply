@@ -9,6 +9,24 @@ const root = join(__dirname, '../..');
 const build = readFileSync(join(root, 'workflows/build.yml'), 'utf8');
 const promote = readFileSync(join(root, 'workflows/promote.yml'), 'utf8');
 
+test('Dev verifies PRs once per ref and builds only on main pushes or manual dispatch', () => {
+  const section = name => build.split(`\n${name}:\n`)[1].split(/\n\S/)[0].trimEnd().split('\n');
+  assert.deepEqual(section('on'), [
+    '  push:', '    branches: [main]',
+    '  pull_request:', '    branches: [main]',
+    '  workflow_dispatch:',
+  ]);
+  assert.deepEqual(section('concurrency'), [
+    '  group: build-${{ github.ref }}',
+    "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}",
+  ]);
+  const guard = build.split('\n  build:\n')[1].split('\n    runs-on:')[0];
+  assert.deepEqual(guard.trim().split('\n').map(line => line.trim()), [
+    'needs: verify', 'if: >-', "github.ref == 'refs/heads/main' &&",
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+  ]);
+});
+
 test('Dev build records and attests backend and frontend provenance', () => {
   assert.match(build, /attestations: write/);
   assert.match(build, /actions\/attest-build-provenance@9d57eef8c06cd9d6b433effeeb7a6a77b3ff94ad/);
