@@ -340,20 +340,48 @@ test('synthetic first-write recovery verifies ciphertext after the writer exits'
   assert.equal(result.status, 0, result.stderr);
 });
 
+const recoveryWorkflow = fs.readFileSync(
+  path.resolve(__dirname, '../../workflows/isolated-dev-recovery-writer.yml'), 'utf8',
+);
+const [recoveryInputs, writeJob, identityJob] = recoveryWorkflow.split(/^  (?:synthetic-writer|identity-check):\n/m);
+
+function verifyHelper(helper) {
+  const hash = require('node:crypto').createHash('sha256')
+    .update(fs.readFileSync(path.resolve(__dirname, '../../..', helper))).digest('hex');
+  return `echo '${hash}  ${helper}' | sha256sum -c -`;
+}
+
+test('recovery requires an explicit mode and separates writer and diagnostic authorization', () => {
+  assert.deepEqual(recoveryWorkflow.match(/^  [\w-]+:/gm), ['  workflow_call:', '  synthetic-writer:', '  identity-check:']);
+  assert.deepEqual(recoveryInputs.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:', '      mode:']);
+  assert.deepEqual(recoveryInputs.match(/type: string\n        required: (?:true|false)/g), [
+    'type: string\n        required: true', 'type: string\n        required: false', 'type: string\n        required: true',
+  ]);
+  assert.match(recoveryInputs, /^permissions: \{\}$/m);
+  assert.deepEqual(recoveryInputs.match(/^[\w-]+:/gm), ['name:', 'on:', 'permissions:', 'jobs:']);
+  assert.doesNotMatch(recoveryInputs, /^\s+default:/m);
+  assert.doesNotMatch(recoveryWorkflow, /\bsecrets\b|write-all|upload-artifact/i);
+  assert.doesNotMatch(writeJob, /RR831_IDENTITY_/);
+  for (const [job, mode, approval] of [[writeJob, 'write', 'REHEARSAL'], [identityJob, 'identity', 'IDENTITY']]) {
+    assert.match(job, /^(?:    #.*\n)*    if: >-\n/);
+    const guard = job.split('    if: >-\n')[1].split('    environment:')[0];
+    assert.deepEqual(guard.trim().split(/\s+&&\s+/).sort(), [
+      "github.repository == 'moojjoo/recruiterreply'", "github.actor_id == '6118065'",
+      "github.event_name == 'workflow_dispatch'",
+      "github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-rehearsal.yml@refs/heads/main'",
+      "github.ref == 'refs/heads/main'", 'github.run_attempt == 1', 'github.sha == inputs.expected_sha',
+      `github.sha == vars.RR831_${approval}_SHA`, `inputs.mode == '${mode}'`,
+      `inputs.recipient_sha256 ${mode === 'write' ? '!=' : '=='} ''`,
+    ].sort());
+  }
+});
+
 test('reusable synthetic writer requires the reviewed caller and helper before AWS authentication', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-writer.yml'), 'utf8');
-  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_call:', '  synthetic-writer:']);
-  assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
-  assert.match(source, /^permissions: \{\}$/m);
+  const source = writeJob;
   assert.match(source, /environment: isolated-dev-recovery-rehearsal/);
-  const guard = source.split('    environment:')[0];
-  assert.match(guard, /github\.sha == vars\.RR831_REHEARSAL_SHA/);
-  assert.doesNotMatch(guard, /RR831_REHEARSAL_(?:RUN_ID|RECIPIENT)/);
   assert.ok(source.includes('APPROVED_RUN: ${{ vars.RR831_REHEARSAL_RUN_ID }}'));
   assert.ok(source.includes('RECIPIENT: ${{ vars.RR831_REHEARSAL_RECIPIENT }}'));
-  assert.match(source, /github\.actor_id == '6118065'/);
-  assert.match(source, /github\.run_attempt == 1/);
-  assert.match(source, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(source, /REQUESTED_MODE: \$\{\{ inputs\.mode \}\}\n        run: test "\$REQUESTED_MODE" = write\n      - uses: actions\/checkout@/);
   assert.match(source, /persist-credentials: false/);
   assert.doesNotMatch(source, /upload-artifact|secrets:|terraform (?:apply|plan)|isolated_dev\.py|s3:Delete/);
   const auth = source.indexOf('aws-actions/configure-aws-credentials@');
@@ -367,15 +395,38 @@ test('reusable synthetic writer requires the reviewed caller and helper before A
     Resource: 'arn:aws:s3:::recruiterreply-terraform-state-178522450316/rr831-recovery/pilot-synthetic/${{ github.run_id }}.age',
     Condition: {StringEquals: {'s3:x-amz-server-side-encryption': 'AES256', 's3:if-none-match': '*'}},
   }]);
-  assert.ok(guard.includes("github.event_name == 'workflow_dispatch' &&"));
-  assert.ok(guard.includes("github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-rehearsal.yml@refs/heads/main' &&"));
-  assert.ok(guard.includes('github.sha == inputs.expected_sha &&'));
-  assert.doesNotMatch(source, /secrets:|secrets\.|write-all/);
-  const helper = '.github/scripts/synthetic_recovery.py';
-  const hash = require('node:crypto').createHash('sha256')
-    .update(fs.readFileSync(path.resolve(__dirname, '../../..', helper))).digest('hex');
-  const check = source.indexOf(`echo '${hash}  ${helper}' | sha256sum -c -`);
+  const check = source.indexOf(verifyHelper('.github/scripts/synthetic_recovery.py'));
   assert.ok(check > source.indexOf('actions/checkout@') && check < source.indexOf('synthetic_recovery.py preflight'));
+});
+
+test('identity diagnostic only checks out, verifies and runs its pinned helper without writer access', () => {
+  assert.doesNotMatch(identityJob, /aws|s3:|role-to-assume|RR831_REHEARSAL|synthetic_recovery|github\.token|needs:|continue-on-error/i);
+  const helper = '.github/scripts/recovery-identity.cjs';
+  const script = fs.readFileSync(path.resolve(__dirname, '../../..', helper), 'utf8');
+  assert.deepEqual(script.match(/\b(?:require|import)\s*\([^)]*\)/g), ["require('node:crypto')"]);
+  // The STS audience is a claim. Only GitHub may receive a request.
+  assert.doesNotMatch(script, /https?:\/\/[^\s]*amazonaws|AssumeRole|PutObject|AWS_|synthetic_recovery|RR831_REHEARSAL/i);
+  // Allowlist every operation and environment binding, including the folded shell command.
+  const job = identityJob.slice(identityJob.indexOf('    environment:'));
+  assert.deepEqual(job.trim().split('\n').map(line => line.trim()), [
+    'environment: isolated-dev-recovery-rehearsal', 'runs-on: ubuntu-24.04', 'timeout-minutes: 3',
+    'permissions:', 'contents: read', 'id-token: write', 'steps:',
+    '- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7',
+    'with:', 'persist-credentials: false',
+    '- name: Verify the identity helper before executing it', `run: ${verifyHelper(helper)}`,
+    '- name: Verify signed workflow identity', 'env:',
+    'IDENTITY_MODE: ${{ inputs.mode }}', 'EXPECTED_SHA: ${{ inputs.expected_sha }}',
+    'ENABLED_SHA: ${{ vars.RR831_IDENTITY_SHA }}', 'APPROVED_RUN: ${{ vars.RR831_IDENTITY_RUN_ID }}',
+    'WRITER_SHA: ${{ vars.RR831_IDENTITY_WRITER_SHA }}', 'run: >-',
+    'env -u NODE_OPTIONS -u NODE_DEBUG -u NODE_DEBUG_NATIVE -u NODE_TLS_REJECT_UNAUTHORIZED',
+    `-u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY node ${helper}`,
+  ]);
+});
+
+test('recovery identity helper passes its offline cases in isolation', () => {
+  const result = spawnSync(process.execPath, ['--test', path.join(__dirname, 'recovery-identity.test.cjs')],
+    {encoding: 'utf8', timeout: 30000, env: {PATH: process.env.PATH}});
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
 test('only the manual synthetic rehearsal may call the pinned writer with the two approved inputs', () => {
