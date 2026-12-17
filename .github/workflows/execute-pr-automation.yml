@@ -12,11 +12,11 @@ on:
   issue_comment:
     types: [created]
 
-# Check completions often arrive together. Serialize reevaluation so an older event
-# cannot authorize a stale head after a newer synchronize/check event starts.
+# Finish an active authorization, merge and Dev dispatch before reevaluating.
+# A later check completion must not interrupt the protected merge sequence.
 concurrency:
   group: execute-pr-automation-${{ github.repository }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.issue.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   # The protected REST merge endpoint requires repository Contents: write.
@@ -46,7 +46,15 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const {resolveTargetPullRequestNumber} = require('./.github/scripts/execute-pr-target.cjs');
-            const targetNumber = resolveTargetPullRequestNumber(context.eventName, context.payload);
+            let targetNumber = resolveTargetPullRequestNumber(context.eventName, context.payload);
+            // Fork workflow runs may have no pull_requests entry. Resolve only
+            // a unique open main PR at the exact event head, never by branch name.
+            const run = context.payload.workflow_run;
+            if (!targetNumber && run?.event === 'pull_request' && run.head_sha && !run.pull_requests?.length) {
+              const open = await github.paginate(github.rest.pulls.list, {owner, repo, base:'main', state:'open', per_page:100});
+              const matches = open.filter(p => p.head.sha === run.head_sha);
+              if (matches.length === 1) targetNumber = matches[0].number;
+            }
             if (!targetNumber) {
               const expectedNoOp = context.eventName === 'workflow_run' ||
                 (context.eventName === 'issue_comment' && !context.payload.issue?.pull_request);
@@ -70,14 +78,16 @@ jobs:
               if (previous) await github.rest.issues.updateComment({owner, repo, comment_id:previous.id, body});
               else await github.rest.issues.createComment({owner, repo, issue_number:number, body});
             }
+            const checkName = 'PR readiness policy';
+            const actionsApp = 15368;
+            const checkScope = pr => `readiness:${owner}/${repo}:${pr.number}:${pr.head.sha}`;
             async function publishPolicyCheck(pr, result) {
-              const checkName = 'PR readiness policy';
               const summary = result.eligible
                 ? `Trusted readiness policy passed for current head \`${pr.head.sha}\` (${result.risk} risk).`
                 : result.reasons.map(reason => `- ${reason}`).join('\n');
               const {data} = await github.rest.checks.listForRef({owner, repo, ref:pr.head.sha, check_name:checkName, per_page:100});
-              const existing = data.check_runs.find(check => check.name === checkName);
-              const input = {owner, repo, name:checkName, head_sha:pr.head.sha, status:'completed',
+              const existing = data.check_runs.find(check => check.name === checkName && check.app?.id === actionsApp && check.external_id === checkScope(pr));
+              const input = {owner, repo, name:checkName, external_id:checkScope(pr), head_sha:pr.head.sha, status:'completed',
                 conclusion:result.eligible ? 'success' : 'failure', output:{title:checkName, summary}};
               if (existing) await github.rest.checks.update({owner, repo, check_run_id:existing.id, ...input});
               else await github.rest.checks.create(input);
@@ -85,7 +95,14 @@ jobs:
             for (const pr of prs) {
               if (pr.base.ref !== 'main') continue;
               let {data: full} = await github.rest.pulls.get({owner, repo, pull_number: pr.number});
-              if (full.head.repo.full_name !== owner + '/' + repo) continue;
+              if (full.state !== 'open' || full.base.ref !== 'main') continue;
+              async function block(reason) {
+                await publishPolicyCheck(full, {eligible:false, reasons:[reason]});
+              }
+              if (full.head.repo?.full_name !== owner + '/' + repo) {
+                await block('Fork or unavailable head repository. A maintainer must import reviewed changes on a repository branch.');
+                continue;
+              }
               const {issueNumberFromPullRequest, ensureIssueLink, executeDevOptIn} = require('./.github/scripts/pr-issue-linking.cjs');
               // Managed branch, /execute line, or one unambiguous same-repository Closes/Fixes/Resolves link.
               const managed = executeDevOptIn(full, `${owner}/${repo}`);
@@ -126,13 +143,27 @@ jobs:
                   // Do not exit: normal high-risk cleanup and readiness evaluation
                   // must still run even when an untrusted comment caused the event.
                 } else if (command === 'execute-dev') {
-                  const record = policy.createAuthorizationRecord({
-                    repository:`${owner}/${repo}`, issueNumber:linkedIssue, pullNumber:full.number,
-                    headSha:full.head.sha, actor:ownerLogin, issuedAt:new Date().toISOString()
+                  // A comment event has no PR head. Require a trusted observation of
+                  // this PR and SHA before the owner spoke, even on delayed runs.
+                  const issuedAt = context.payload.comment.created_at;
+                  const {data: prior} = await github.rest.checks.listForRef({
+                    owner, repo, ref:full.head.sha, check_name:checkName, per_page:100
                   });
-                  await github.rest.issues.createComment({owner, repo, issue_number:full.number, body:policy.formatAuthorizationComment(record)});
-                  comments.push({user:{login:'github-actions[bot]'}, body:policy.formatAuthorizationComment(record), created_at:record.issuedAt});
-                  core.notice(`PR #${full.number}: recorded owner authorization for ${full.head.sha}`);
+                  const observed = prior.check_runs.some(check =>
+                    check.name === checkName && check.app?.id === actionsApp &&
+                    check.external_id === checkScope(full) && check.head_sha === full.head.sha &&
+                    Date.parse(check.started_at) < Date.parse(issuedAt));
+                  if (!observed) {
+                    core.warning('No earlier readiness check for this PR head. Repeat the owner command after the check appears.');
+                  } else {
+                    const record = policy.createAuthorizationRecord({
+                      repository:`${owner}/${repo}`, issueNumber:linkedIssue, pullNumber:full.number,
+                      headSha:full.head.sha, actor:ownerLogin, issuedAt
+                    });
+                    await github.rest.issues.createComment({owner, repo, issue_number:full.number, body:policy.formatAuthorizationComment(record)});
+                    comments.push({user:{login:'github-actions[bot]'}, body:policy.formatAuthorizationComment(record), created_at:record.issuedAt});
+                    core.notice(`PR #${full.number}: recorded owner authorization for ${full.head.sha}`);
+                  }
                 } else {
                   core.notice(`PR #${full.number}: owner revoked execute-dev authorization`);
                 }
@@ -145,7 +176,12 @@ jobs:
               const trustedDependabotUpdate = dependabot.eligible;
               const majorDependabotUpdate = dependabot.manualReviewRequired === true;
               core.notice(`PR #${full.number}: Dependabot eligibility=${trustedDependabotUpdate} (${dependabot.reason})`);
+              if (changedFiles.length !== full.changed_files) {
+                await block('Incomplete file list. Split this change before risk evaluation.');
+                continue;
+              }
               if (!labeled && !managed && !trustedDependabotUpdate && !majorDependabotUpdate) {
+                await block('Missing execution scope. Add /execute <issue> on its own line in the PR body.');
                 core.notice('PR #' + full.number + ': not an execute-dev PR or eligible Dependabot update (' + dependabot.reason + ')');
                 continue;
               }
@@ -178,6 +214,7 @@ jobs:
                   item.autoMergeRequest = null;
                   core.notice(`PR #${full.number}: removed background auto-merge from high-risk PR`);
                 } catch (e) {
+                  await block('Could not remove background auto-merge on a high-risk PR.');
                   await reportStatus(full.number, 'Blocked', `Could not remove an existing auto-merge request from this high-risk PR: ${e.message}. Manual repository-owner intervention is required.`);
                   continue;
                 }
@@ -188,7 +225,7 @@ jobs:
                 threads:item.reviewThreads.nodes, dependenciesMerged, trustedDependabotUpdate,
                 majorDependabotUpdate, maintainerApproved, linkedIssuePresent:Boolean(linkedIssue)
               });
-              await publishPolicyCheck(full, result);
+              if (!result.eligible) await publishPolicyCheck(full, result);
               core.notice(`PR #${full.number}: risk=${result.risk}; readiness=${result.eligible ? 'eligible' : 'blocked'}`);
               if (!result.eligible) {
                 const remediation = require('./.github/scripts/ci-remediation-comment.cjs');
@@ -209,35 +246,57 @@ jobs:
               // Close the TOCTOU window: authorization and checks are valid only if
               // the PR still has the exact head SHA evaluated above.
               const {data: current} = await github.rest.pulls.get({owner, repo, pull_number:full.number});
+              if (current.state !== 'open' || current.base.ref !== 'main') continue;
               if (current.head.sha !== full.head.sha) {
                 await reportStatus(full.number, 'Blocked', '- Pull request head changed during readiness evaluation.\n\n**Next step:** Wait for checks and renew owner authorization for the new SHA.');
                 core.warning(`PR #${full.number}: head changed during readiness evaluation; restarting on a future event`);
                 continue;
               }
+              if (current.draft || current.body !== full.body) {
+                await block('PR metadata changed during evaluation. Waiting for a fresh evaluation.');
+                continue;
+              }
+              if (risk === 'high' && !trustedDependabotUpdate && !majorDependabotUpdate) {
+                const latest = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number:full.number, per_page:100});
+                const grant = policy.validateOwnerAuthorization({
+                  comments:latest, repository:`${owner}/${repo}`, issueNumber:linkedIssue,
+                  pullNumber:full.number, headSha:current.head.sha, ownerLogin
+                });
+                if (!grant.authorized) {
+                  await block(grant.reason);
+                  continue;
+                }
+              }
+              await publishPolicyCheck(full, result);
               if (risk === 'high' && !majorDependabotUpdate) {
                 // GitHub's auto-merge mutation has no expected-head parameter. For
                 // owner-authorized high-risk changes, use the protected REST merge
                 // endpoint with an expected SHA so a concurrent push fails atomically.
                 // Repository branch protection still rejects unmet reviews/rules.
+                let merge;
                 try {
-                  const {data: merge} = await github.rest.pulls.merge({
+                  ({data: merge} = await github.rest.pulls.merge({
                     owner, repo, pull_number:full.number, merge_method:'squash', sha:current.head.sha
-                  });
-                  if (!merge.merged) {
-                    await reportStatus(full.number, 'Waiting on repository protection', `All execute-dev policy checks passed for \`${current.head.sha}\`, but GitHub did not merge it: ${merge.message || 'branch protection or merge queue requirements remain'}. The workflow will retry on review or thread changes.`);
-                    continue;
-                  }
-                  try {
-                    await github.rest.actions.createWorkflowDispatch({owner, repo, workflow_id:'build.yml', ref:'main'});
-                    await reportStatus(full.number, 'Merged; Dev deployment dispatched', `GitHub accepted the protected SHA-bound merge for \`${current.head.sha}\`. The existing Build and Deploy to Dev workflow was explicitly dispatched on \`main\`; its verification and environment gates remain authoritative.`);
-                    core.notice(`Merged owner-authorized high-risk PR #${full.number} at expected head ${current.head.sha}; dispatched build.yml for Dev deployment`);
-                  } catch (dispatchError) {
-                    await reportStatus(full.number, 'Merged; Dev deployment dispatch failed', `GitHub accepted the protected SHA-bound merge for \`${current.head.sha}\`, but dispatching \`build.yml\` for Dev deployment failed: ${dispatchError.message}. The merge succeeded; Dev deployment requires authorized owner follow-up through the existing workflow.`);
-                    core.error(`Merged owner-authorized high-risk PR #${full.number}, but build.yml dispatch failed: ${dispatchError.message}`);
-                  }
+                  }));
                 } catch (e) {
+                  await block('Protected merge rejected. Reevaluate owner authorization before retrying.');
                   await reportStatus(full.number, 'Waiting on repository protection', `GitHub rejected the protected SHA-bound merge for \`${current.head.sha}\`: ${e.message}. Required reviews, merge queue, and branch protection remain authoritative.`);
+                  continue;
                 }
+                if (!merge.merged) {
+                  await block('Protected merge pending. Reevaluate owner authorization before retrying.');
+                  await reportStatus(full.number, 'Waiting on repository protection', `All execute-dev policy checks passed for \`${current.head.sha}\`, but GitHub did not merge it: ${merge.message || 'branch protection or merge queue requirements remain'}. The workflow will retry on review or thread changes.`);
+                  continue;
+                }
+                try {
+                  await github.rest.actions.createWorkflowDispatch({owner, repo, workflow_id:'build.yml', ref:'main'});
+                } catch (dispatchError) {
+                  await reportStatus(full.number, 'Merged; Dev deployment dispatch failed', `GitHub accepted the protected SHA-bound merge for \`${current.head.sha}\`, but dispatching \`build.yml\` for Dev deployment failed: ${dispatchError.message}. The merge succeeded; Dev deployment requires authorized owner follow-up through the existing workflow.`);
+                  core.error(`Merged owner-authorized high-risk PR #${full.number}, but build.yml dispatch failed: ${dispatchError.message}`);
+                  continue;
+                }
+                await reportStatus(full.number, 'Merged; Dev deployment dispatched', `GitHub accepted the protected SHA-bound merge for \`${current.head.sha}\`. The existing Build and Deploy to Dev workflow was explicitly dispatched on \`main\`; its verification and environment gates remain authoritative.`);
+                core.notice(`Merged owner-authorized high-risk PR #${full.number} at expected head ${current.head.sha}; dispatched build.yml for Dev deployment`);
                 continue;
               }
               // GitHub branch protection and required checks still govern the merge.
