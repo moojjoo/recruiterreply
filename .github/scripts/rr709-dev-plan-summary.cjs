@@ -287,31 +287,38 @@ function summarize(plan) {
     if (change?.previous_address !== undefined) {
       reject('moved-resource', [change]);
     }
+    // An import can change state even when its resource action is a no-op.
+    if (change?.change?.importing != null) {
+      reject('imported-resource');
+    }
     const actions = change?.change?.actions;
-    if (actions?.length === 1 && actions[0] === 'no-op') {
+    if (Array.isArray(actions) && actions.length === 1 && actions[0] === 'no-op') {
       continue;
     }
-    if (change?.mode === 'data' && actions?.length === 1 && actions[0] === 'read') {
+    if (change?.mode === 'data' && Array.isArray(actions) && actions.length === 1 && actions[0] === 'read') {
       continue;
     }
-    material.push({ address: change?.address, actions });
+    material.push({ address: change?.address, mode: change?.mode, actions });
   }
 
-  material.sort((left, right) => String(left.address).localeCompare(String(right.address)));
   if (material.length !== EXPECTED_CREATES.length) {
     reject('unexpected-change-count', material);
   }
-  for (let index = 0; index < EXPECTED_CREATES.length; index += 1) {
+  // Consume each approved address exactly once, independent of plan order or locale.
+  const remaining = new Set(EXPECTED_CREATES);
+  for (const { address, mode, actions } of material) {
     if (
-      material[index].address !== EXPECTED_CREATES[index]
-      || material[index].actions?.length !== 1
-      || material[index].actions[0] !== 'create'
+      !remaining.delete(address)
+      || mode !== 'managed'
+      || !Array.isArray(actions)
+      || actions.length !== 1
+      || actions[0] !== 'create'
     ) {
       reject('unexpected-change', material);
     }
   }
 
-  return material.map(({ address }) => `- create \`${address}\``).join('\n');
+  return EXPECTED_CREATES.map(address => `- create \`${address}\``).join('\n');
 }
 
 async function main() {
