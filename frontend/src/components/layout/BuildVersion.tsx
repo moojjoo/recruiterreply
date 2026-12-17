@@ -18,7 +18,7 @@ async function buildLabel(signal: AbortSignal): Promise<string> {
     return validBuild ? `Dev build ${sha.slice(0, 8)}` : "Local build";
   }
   const api = window.__APP_CONFIG__?.API_BASE_URL;
-  if (!api || !validBuild) return unavailable;
+  if (!api || api.startsWith("__RUNTIME_") || !validBuild) return unavailable;
   const options = { cache: "no-store", credentials: "omit", signal } as const;
   const [manifest, catalog] = await Promise.all([
     fetch("/frontend-build-manifest.json", options),
