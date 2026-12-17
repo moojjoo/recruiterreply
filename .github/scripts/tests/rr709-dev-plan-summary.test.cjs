@@ -39,6 +39,23 @@ test('emits only the three approved create addresses', () => {
   assert.doesNotMatch(summary, /must-not-appear/);
 });
 
+test('all six create permutations emit the same safe summary in approved review order', () => {
+  const expected = [
+    '- create `aws_route53_record.application_managed_login["dev"]`',
+    '- create `module.cognito_bff["dev"].aws_cognito_managed_login_branding.bff[0]`',
+    '- create `module.application_identity["dev"].aws_cognito_user_pool_domain.managed_login[0]`',
+  ].join('\n');
+  for (const [a, b, c] of [
+    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+  ]) {
+    const plan = approved();
+    const changes = plan.resource_changes;
+    changes[b].change.after = {client_secret: 'must-not-appear'};
+    plan.resource_changes = [changes[a], changes[3], changes[b], changes[4], changes[c]];
+    assert.equal(summarize(plan), expected, `create order ${a},${b},${c}`);
+  }
+});
+
 for (const actions of [['update'], ['delete'], ['delete', 'create'], ['create', 'delete']]) {
   test(`rejects ${actions.join('/')} actions`, () => {
     const plan = approved();
@@ -71,6 +88,23 @@ test('rejects managed reads and malformed plan data', () => {
   assert.throws(() => summarize(managedRead), /unexpected-change-count/);
   assert.throws(() => summarize({}), /invalid-plan/);
   assert.throws(() => summarize(null), /invalid-plan/);
+});
+
+test('rejects array-like objects posing as create, read or no-op action lists', () => {
+  for (const index of [0, 3, 4]) {
+    const plan = approved();
+    const {change} = plan.resource_changes[index];
+    change.actions = {0: change.actions[0], length: 1};
+    assert.throws(() => summarize(plan), /unexpected-change/);
+  }
+});
+
+test('rejects approved create addresses without explicit managed mode', () => {
+  for (const mode of ['data', undefined]) {
+    const plan = approved();
+    plan.resource_changes[1].mode = mode;
+    assert.throws(() => summarize(plan), /unexpected-change/);
+  }
 });
 
 test('rejects incomplete, inapplicable and errored plans', () => {
@@ -131,6 +165,19 @@ test('CLI emits only sanitized rejection metadata and exits nonzero', () => {
   assert.match(result.stderr, /update:managed:aws_cognito_user_pool_client/);
   assert.doesNotMatch(result.stderr, /private-key-value|private@example|client_secret|must-not-appear/);
   assert.equal(result.stdout, '');
+});
+
+test('imports cannot hide among approved creates, data reads or no-ops', () => {
+  for (const index of [0, 3, 4]) {
+    const plan = approved();
+    plan.resource_changes[index].change.importing = {id: 'must-not-appear'};
+    assert.throws(() => summarize(plan), error => {
+      assert.ok(error instanceof PlanRejectionError);
+      assert.equal(error.message, 'imported-resource');
+      assert.doesNotMatch(error.diagnostic, /must-not-appear/);
+      return true;
+    });
+  }
 });
 
 test('moves, drift and deferred changes fail closed', () => {
