@@ -340,8 +340,9 @@ test('synthetic first-write recovery verifies ciphertext after the writer exits'
   assert.equal(result.status, 0, result.stderr);
 });
 
-function assertSyntheticWriter(source, trigger) {
-  assert.deepEqual(source.match(/^  [\w-]+:/gm), [`  ${trigger}:`, '  synthetic-writer:']);
+test('reusable synthetic writer requires the reviewed caller and helper before AWS authentication', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-writer.yml'), 'utf8');
+  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_call:', '  synthetic-writer:']);
   assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
   assert.match(source, /^permissions: \{\}$/m);
   assert.match(source, /environment: isolated-dev-recovery-rehearsal/);
@@ -366,14 +367,6 @@ function assertSyntheticWriter(source, trigger) {
     Resource: 'arn:aws:s3:::recruiterreply-terraform-state-178522450316/rr831-recovery/pilot-synthetic/${{ github.run_id }}.age',
     Condition: {StringEquals: {'s3:x-amz-server-side-encryption': 'AES256', 's3:if-none-match': '*'}},
   }]);
-}
-
-test('reusable synthetic writer requires the reviewed caller and helper and has no active caller', () => {
-  const directory = path.resolve(__dirname, '../../workflows');
-  const name = 'isolated-dev-recovery-writer.yml';
-  const source = fs.readFileSync(path.join(directory, name), 'utf8');
-  assertSyntheticWriter(source, 'workflow_call');
-  const guard = source.split('    environment:')[0];
   assert.ok(guard.includes("github.event_name == 'workflow_dispatch' &&"));
   assert.ok(guard.includes("github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-rehearsal.yml@refs/heads/main' &&"));
   assert.ok(guard.includes('github.sha == inputs.expected_sha &&'));
@@ -383,14 +376,35 @@ test('reusable synthetic writer requires the reviewed caller and helper and has 
     .update(fs.readFileSync(path.resolve(__dirname, '../../..', helper))).digest('hex');
   const check = source.indexOf(`echo '${hash}  ${helper}' | sha256sum -c -`);
   assert.ok(check > source.indexOf('actions/checkout@') && check < source.indexOf('synthetic_recovery.py preflight'));
-  for (const file of fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file))) {
-    assert.ok(!fs.readFileSync(path.join(directory, file), 'utf8').includes(name), file);
-  }
 });
 
-test('synthetic rehearsal is owner-only, gated before AWS and limited to one create-only object', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-rehearsal.yml'), 'utf8');
-  assertSyntheticWriter(source, 'workflow_dispatch');
+test('only the manual synthetic rehearsal may call the pinned writer with the two approved inputs', () => {
+  const directory = path.resolve(__dirname, '../../workflows');
+  const caller = 'isolated-dev-recovery-rehearsal.yml';
+  const writer = 'isolated-dev-recovery-writer.yml';
+  const pin = 'f9c4e4d0b1cccf585d6473714521bd67bbff658c';
+  const callers = fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file) &&
+    fs.readFileSync(path.join(directory, file), 'utf8').includes(writer));
+  assert.deepEqual(callers, [caller]);
+  const source = fs.readFileSync(path.join(directory, caller), 'utf8');
+  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_dispatch:', '  synthetic-writer:']);
+  assert.match(source, /^permissions: \{\}$/m);
+  assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
+  assert.equal(source.match(/type: string\n        required: true/g)?.length, 2);
+  assert.doesNotMatch(source, /secrets:|steps:|runs-on:|environment:|write-all/);
+  const [guard, job] = source.split('    if: >-\n')[1].split('    permissions:\n');
+  assert.deepEqual(guard.trim().split(/\s+&&\s+/), [
+    "github.repository == 'moojjoo/recruiterreply'", "github.actor_id == '6118065'",
+    "github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
+    'github.run_attempt == 1', 'github.sha == inputs.expected_sha', 'github.sha == vars.RR831_REHEARSAL_SHA',
+  ]);
+  assert.deepEqual(job.trim().split('\n').map(line => line.trim()), [
+    'contents: read', 'id-token: write', `uses: moojjoo/recruiterreply/.github/workflows/${writer}@${pin}`,
+    'with:', 'expected_sha: ${{ inputs.expected_sha }}', 'recipient_sha256: ${{ inputs.recipient_sha256 }}',
+  ]);
+});
+
+test('synthetic recovery handles failed writes and rejects invalid evidence offline', () => {
   const result = spawnSync('python3', ['-I', '-B', path.join(__dirname, 'test_synthetic_recovery.py')],
     {encoding: 'utf8', timeout: 30000});
   assert.equal(result.status, 0, result.stderr);
