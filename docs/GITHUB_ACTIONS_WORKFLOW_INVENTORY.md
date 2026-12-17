@@ -8,7 +8,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 
 | Workflow | Trigger or caller | Disposition | Evidence |
 | --- | --- | --- | --- |
-| `build.yml` | Push, pull request, manual dispatch | Retain | Verify/build/Dev deployment path |
+| `build.yml` | Push to main, pull request targeting main, manual dispatch | Retain | Verify/build/Dev deployment path |
 | `codeql.yml` | Push, pull request | Retain | Required security gate; recent successful runs |
 | `check-dev-production-candidate.yml` | Manual dispatch | Retain | Read-only check that a Dev SHA is eligible for Production |
 | `cognito-edge-tests.yml` | Push, pull request, manual dispatch | Retain | Cognito edge regression checks |

@@ -18,8 +18,8 @@
 
 ## Build and DEV deployment workflow
 
-- Feature-branch pushes run `verify` only.
-- Pull requests targeting `main` run `verify` only.
+- Feature-branch pushes without a pull request do not start `build.yml`. Use manual dispatch for early verification.
+- Opening, reopening or updating a pull request targeting `main` runs `verify` once, including for drafts. A newer commit supersedes the previous run for the same pull request.
 - Pushes to `main` run `verify`, then `build`, then `deploy-dev`.
 - Manual dispatch runs `verify` on any branch, but runs `build` and `deploy-dev` only when dispatched on `main`.
 
