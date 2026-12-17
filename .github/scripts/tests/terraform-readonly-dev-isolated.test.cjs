@@ -339,3 +339,35 @@ test('synthetic first-write recovery verifies ciphertext after the writer exits'
   const result = spawnSync('python3', ['-I', '-B', suite], {encoding: 'utf8', timeout: 30000});
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('synthetic rehearsal is owner-only, gated before AWS and limited to one create-only object', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../workflows/isolated-dev-recovery-rehearsal.yml'), 'utf8');
+  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_dispatch:', '  synthetic-writer:']);
+  assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
+  assert.match(source, /^permissions: \{\}$/m);
+  assert.match(source, /environment: isolated-dev-recovery-rehearsal/);
+  const guard = source.split('    environment:')[0];
+  assert.match(guard, /github\.sha == vars\.RR831_REHEARSAL_SHA/);
+  assert.doesNotMatch(guard, /RR831_REHEARSAL_(?:RUN_ID|RECIPIENT)/);
+  assert.ok(source.includes('APPROVED_RUN: ${{ vars.RR831_REHEARSAL_RUN_ID }}'));
+  assert.ok(source.includes('RECIPIENT: ${{ vars.RR831_REHEARSAL_RECIPIENT }}'));
+  assert.match(source, /github\.actor_id == '6118065'/);
+  assert.match(source, /github\.run_attempt == 1/);
+  assert.match(source, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(source, /persist-credentials: false/);
+  assert.doesNotMatch(source, /upload-artifact|secrets:|terraform (?:apply|plan)|isolated_dev\.py|s3:Delete/);
+  const auth = source.indexOf('aws-actions/configure-aws-credentials@');
+  assert.ok(source.includes('synthetic_recovery.py preflight'));
+  assert.ok(source.indexOf('synthetic_recovery.py preflight') < auth);
+  assert.ok(auth < source.indexOf('synthetic_recovery.py write'));
+  assert.match(source, /role-to-assume: arn:aws:iam::178522450316:role\/recruiterreply-dev-synthetic-writer\n/);
+  const policy = JSON.parse(source.split('inline-session-policy: >-')[1].split('\n      - name:')[0]);
+  assert.deepEqual(policy.Statement, [{
+    Effect: 'Allow', Action: 's3:PutObject',
+    Resource: 'arn:aws:s3:::recruiterreply-terraform-state-178522450316/rr831-recovery/pilot-synthetic/${{ github.run_id }}.age',
+    Condition: {StringEquals: {'s3:x-amz-server-side-encryption': 'AES256', 's3:if-none-match': '*'}},
+  }]);
+  const result = spawnSync('python3', ['-I', '-B', path.join(__dirname, 'test_synthetic_recovery.py')],
+    {encoding: 'utf8', timeout: 30000});
+  assert.equal(result.status, 0, result.stderr);
+});
