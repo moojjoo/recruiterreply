@@ -99,6 +99,37 @@ storage. It skips when the tools are absent. The hosted writer pins the
 [age v1.4.0 release](https://github.com/FiloSottile/age/releases/tag/v1.4.0)
 by archive checksum. Only the independent custodian handles the real identity.
 
+### Workflow identity before activation
+
+Keep the standalone workflow from #901 disabled. GitHub documents
+[`job_workflow_ref`](https://docs.github.com/en/actions/reference/security/oidc)
+for jobs using reusable workflows. The [AWS claim mapping](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html)
+supports that claim. The standalone writer cannot meet the proposed exact
+workflow reference condition. A workflow name alone does not pin a revision.
+
+The [reusable writer](../.github/workflows/isolated-dev-recovery-writer.yml)
+accepts only `workflow_call`. No workflow calls it in this revision. It requires
+the manual rehearsal workflow on main as caller and checks the SHA-256 of
+the checked-out helper before executing it. If the helper changes, review
+the helper and digest together and repeat the pin review.
+
+1. Record the full merged main commit containing the reviewed reusable writer.
+   Verify the workflow and helper contents at that revision.
+2. In a follow-up source review, replace the standalone job with a call to
+   `moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@<40-character-commit>`.
+   Grant only contents read and ID token write. Keep the owner, dispatch,
+   main, attempt and activation checks. Forward only the two reviewed inputs.
+   Update the workflow pin tests to require that exact caller, path and SHA.
+3. Require the same immutable reference in the proposed writer trust under
+   `token.actions.githubusercontent.com:job_workflow_ref`. Keep the writer
+   pin distinct from the later main SHA used for dispatch and acceptance.
+   Verify the expected issuer, audience, repository and owner IDs, actor,
+   caller and reusable workflow claims before granting storage access.
+   Never log the OIDC token. Stop on missing or different claims.
+
+The owner window below applies only after these steps and the separate
+access review. Never use the standalone job to test the identity.
+
 ### Access plan requiring separate review
 
 - Create a dedicated GitHub environment `isolated-dev-recovery-rehearsal`
