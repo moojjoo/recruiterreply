@@ -124,9 +124,50 @@ IDs, actor, caller, environment and pinned reusable workflow claims. Never
 log an OIDC token. The source change alone configures no trust, environment
 or activation variables. Keep dispatch disabled pending separate approval.
 
+### Identity-only check under review
+
+The manual caller still uses the two-input writer pinned above. It cannot
+select this diagnostic. The proposed reusable workflow requires an explicit
+mode. A future caller change must pin the reviewed writer commit and pass
+the literal `identity` with no recipient for an identity check. Never count
+a skipped job or a green caller alone as proof. Require a successful
+`identity-check` job for the approved run and a skipped `synthetic-writer`.
+
+Run the local tests without credentials from the repository root.
+
+```bash
+node --test .github/scripts/tests/recovery-identity.test.cjs
+node --test .github/scripts/tests/terraform-readonly-dev-isolated.test.cjs
+```
+
+The tests use disposable in-memory signing keys and simulated responses.
+The hosted job would request a token for the STS audience from GitHub and
+check its RS256 signature against [GitHub's public signing keys](https://token.actions.githubusercontent.com/.well-known/jwks).
+The [verifier](../.github/scripts/recovery-identity.cjs) checks the issuer,
+audience, validity window, environment subject, repository, owner, actor,
+event, main ref, caller and reusable workflow revisions, run and first
+attempt against [GitHub's OIDC claims](https://docs.github.com/en/actions/reference/security/oidc).
+It emits a fixed pass or fail message. Never print tokens, claim payloads
+or request headers to diagnose a failure.
+
+Before any separately approved hosted check, verify the protected
+environment, current main revision and caller pin. The diagnostic uses
+`RR831_IDENTITY_SHA` at repository scope for the caller commit and
+`RR831_IDENTITY_WRITER_SHA` and `RR831_IDENTITY_RUN_ID` at environment
+scope for the pinned writer commit and the pending run. Verify there are
+no shadowing values. Keep all write activation variables absent.
+
+The identity job has no AWS authentication or storage step. Its token can
+carry the same audience and workflow identity as a write job. Keep AWS trust
+disabled during the diagnostic and until its tokens expire. Withdraw the
+diagnostic approvals before separately considering any write access.
+Only explicit `write` mode with a recipient hash can enter the write job.
+An identity pass alone cannot establish AWS policy enforcement, encrypted
+storage, independent recovery or Terraform failure handling.
+
 ### Access plan requiring separate review
 
-- Create a dedicated GitHub environment `isolated-dev-recovery-rehearsal`
+- Require a dedicated GitHub environment `isolated-dev-recovery-rehearsal`
   restricted to main, owner review, no administrator bypass. Verify it before
   setting any activation variable. Never dispatch to create an environment.
 - Review a separate 15-minute writer session in account `178522450316`,

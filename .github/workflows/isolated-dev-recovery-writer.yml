@@ -8,7 +8,11 @@ on:
         type: string
         required: true
       recipient_sha256:
-        description: Independently verified SHA-256 of the public age recipient without newline
+        description: Independently verified public age recipient hash for write only
+        type: string
+        required: false
+      mode:
+        description: Explicitly select identity or write
         type: string
         required: true
 
@@ -18,6 +22,8 @@ jobs:
   synthetic-writer:
     # Repository variable, evaluated before the protected environment is loaded.
     if: >-
+      inputs.mode == 'write' &&
+      inputs.recipient_sha256 != '' &&
       github.repository == 'moojjoo/recruiterreply' &&
       github.actor_id == '6118065' &&
       github.event_name == 'workflow_dispatch' &&
@@ -41,6 +47,11 @@ jobs:
       RECIPIENT_SHA256: ${{ inputs.recipient_sha256 }}
       AWS_MAX_ATTEMPTS: '1'
     steps:
+      # GitHub expression comparisons ignore case. Require an exact mode here.
+      - name: Require explicit write mode
+        env:
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: test "$REQUESTED_MODE" = write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -81,3 +92,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/synthetic_recovery.py write
+
+  identity-check:
+    # Separate approval variables and no dependency on the write job.
+    if: >-
+      inputs.mode == 'identity' &&
+      inputs.recipient_sha256 == '' &&
+      github.repository == 'moojjoo/recruiterreply' &&
+      github.actor_id == '6118065' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.workflow_ref == 'moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-rehearsal.yml@refs/heads/main' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      github.sha == inputs.expected_sha &&
+      github.sha == vars.RR831_IDENTITY_SHA
+    environment: isolated-dev-recovery-rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify the identity helper before executing it
+        run: echo '6e5ca693e004d4404de78a7c107deeebde1a7a9cd8533fc3c32dfcd03ea65d92  .github/scripts/recovery-identity.cjs' | sha256sum -c -
+      - name: Verify signed workflow identity
+        env:
+          IDENTITY_MODE: ${{ inputs.mode }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          ENABLED_SHA: ${{ vars.RR831_IDENTITY_SHA }}
+          APPROVED_RUN: ${{ vars.RR831_IDENTITY_RUN_ID }}
+          WRITER_SHA: ${{ vars.RR831_IDENTITY_WRITER_SHA }}
+        run: >-
+          env -u NODE_OPTIONS -u NODE_DEBUG -u NODE_DEBUG_NATIVE -u NODE_TLS_REJECT_UNAUTHORIZED
+          -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY node .github/scripts/recovery-identity.cjs
