@@ -20,59 +20,15 @@ jobs:
     if: >-
       github.repository == 'moojjoo/recruiterreply' &&
       github.actor_id == '6118065' &&
+      github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
       github.sha == inputs.expected_sha &&
       github.sha == vars.RR831_REHEARSAL_SHA
-    environment: isolated-dev-recovery-rehearsal
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
-    env:
-      EXPECTED_SHA: ${{ inputs.expected_sha }}
-      ENABLED_SHA: ${{ vars.RR831_REHEARSAL_SHA }}
-      # Environment-only variables. Set the run ID while review is pending.
-      APPROVED_RUN: ${{ vars.RR831_REHEARSAL_RUN_ID }}
-      RECIPIENT: ${{ vars.RR831_REHEARSAL_RECIPIENT }}
-      RECIPIENT_SHA256: ${{ inputs.recipient_sha256 }}
-      AWS_MAX_ATTEMPTS: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Verify activation before authentication
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/synthetic_recovery.py preflight
-      - name: Install checksum-pinned age
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --proto '=https' \
-            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz -o age.tar.gz
-          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | sha256sum -c -
-          tar -xzf age.tar.gz age/age
-          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
-        with:
-          aws-region: us-east-1
-          allowed-account-ids: '178522450316'
-          role-to-assume: arn:aws:iam::178522450316:role/recruiterreply-dev-synthetic-writer
-          role-session-name: rr831-synthetic-${{ github.run_id }}
-          role-duration-seconds: 900
-          inline-session-policy: >-
-            {
-              "Version": "2012-10-17",
-              "Statement": [{
-                "Effect": "Allow",
-                "Action": "s3:PutObject",
-                "Resource": "arn:aws:s3:::recruiterreply-terraform-state-178522450316/rr831-recovery/pilot-synthetic/${{ github.run_id }}.age",
-                "Condition": {"StringEquals": {"s3:x-amz-server-side-encryption": "AES256", "s3:if-none-match": "*"}}
-              }]
-            }
-      - name: Seal one synthetic failed write
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/synthetic_recovery.py write
+    uses: moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@f9c4e4d0b1cccf585d6473714521bd67bbff658c
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      recipient_sha256: ${{ inputs.recipient_sha256 }}

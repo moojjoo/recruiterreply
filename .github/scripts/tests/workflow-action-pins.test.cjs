@@ -20,12 +20,16 @@ for (const file of fs.readdirSync(workflowsDir).filter(name => name.endsWith('.y
   }
 }
 
-test('only the two reviewed pilot callers use same-repository workflow pins', () => {
+test('only reviewed isolated Dev callers use same-repository workflow pins', () => {
   const actual = pinnedUses.filter(use => use.reference.startsWith(workflowPrefix))
     .map(({file, reference}) => [file, reference]).sort();
   const expected = ['provision', 'recover'].map(mode => [
     `terraform-isolated-dev-request-${mode}.yml`,
     `${workflowPrefix}terraform-isolated-dev-${mode}.yml@${trustedWorkflowSha}`,
+  ]);
+  expected.unshift([
+    'isolated-dev-recovery-rehearsal.yml',
+    `${workflowPrefix}isolated-dev-recovery-writer.yml@f9c4e4d0b1cccf585d6473714521bd67bbff658c`,
   ]);
   assert.deepEqual(actual, expected);
 });
