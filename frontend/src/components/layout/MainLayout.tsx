@@ -1,3 +1,4 @@
+import { BuildVersion } from "./BuildVersion";
 import React from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "./Navbar";
@@ -48,6 +49,7 @@ const Footer: React.FC = () => {
         <Link to="/#why-recruiterreply" className="text-primary-800 hover:underline">Why RecruiterReply</Link>
         <span className="mx-2 text-gray-400">|</span>
         <Link to="#top" className="text-primary-800 hover:underline">Back to top</Link>
+        <BuildVersion />
       </div>
     </footer>
   );

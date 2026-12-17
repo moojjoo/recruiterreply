@@ -6,6 +6,10 @@ import react from '@vitejs/plugin-react'
 // ships a safe "disallow all" default for any build that skips promotion.
 
 export default defineConfig({
+  define: {
+    'import.meta.env.VITE_BUILD_SHA': JSON.stringify(process.env.GITHUB_SHA ?? ''),
+    'import.meta.env.VITE_BUILD_RUN': JSON.stringify(process.env.GITHUB_RUN_ID ?? ''),
+  },
   envDir: '.',
   plugins: [react()],
   server: {

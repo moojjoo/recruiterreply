@@ -51,6 +51,7 @@ test.describe('deployed Dev authenticated smoke', () => {
   test('dashboard loads for the signed-in account', async ({ devPage: page }) => {
     await openDevPage(page, '/dashboard');
     await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();
+    await expect(page.getByRole('contentinfo').getByTestId('build-version')).toHaveText(/^Dev build [a-f0-9]{8}$/);
     const me = await getFromApi(page, '/api/auth/me');
     expect(me.status).toBe(200);
     const signedInEmail = (me.body as { email?: string } | null)?.email?.toLowerCase();

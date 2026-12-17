@@ -20,6 +20,25 @@ Dev completion is automated from the verified merged SHA, required checks, deplo
 - After Production deployment and acceptance, match the deployed commit, frontend and backend digests, and smoke results to the release manifest. Draft a GitHub Release for that exact commit (never whatever happens to be at the tip of `main`). Use GitHub-generated notes as a starting point, cross-check against the changelog, and link the non-sensitive deployment evidence. Publish only after review; exclude internal or sensitive detail. Never move an existing public release tag.
 - At release preparation, move the intended entries from Unreleased to a dated version and leave a fresh Unreleased heading. Preparing notes does not publish a release or assert a deployment succeeded.
 
+### Prepare a public release
+
+Use Node 24, GitHub CLI authenticated to this repository, full Git history and fetched tags. Work on a clean branch based on current main. The following operator command reads the aggregate build manifest and the successful Production smoke manifest directly from the specified GitHub runs. Use the original build run for the deployed artifacts. Run IDs are the numbers at the end of the Actions run URLs.
+
+```bash
+git fetch origin main --tags
+node scripts/public-release.mjs "$DEPLOYED_SHA" "$BUILD_RUN_ID" "$PROD_RUN_ID" --output /tmp/rr-changelog.md
+diff -u CHANGELOG.md /tmp/rr-changelog.md
+```
+
+1. Preview requires Actions and contents read access. It prints proposed notes and writes the dated changelog to a new file only. It never promotes a build. Compare the Production run, GitHub-generated notes and changelog with the approved release. Confirm the current Production deployment still matches the supplied evidence. For the first baseline, record successful sign-in and checkout under #653 before approving v1.0.0.
+2. Subsequent versions use first-parent commits after the last published stable tag through the deployed SHA. A breaking footer or `!` wins over `feat`, then `fix` or `perf`. Internal chores, builds, tests, refactors, CI, style and docs alone skip release. Review ambiguous subjects (including squash titles and dependency bumps) and record the rationale in the release issue. Repeat with `--override none|patch|minor|major` using one reviewed value. Overrides cannot lower a recognized change. Keep newer Unreleased entries above older ones. Edited or reordered entries require reconciliation before retrying.
+3. After acceptance and owner approval, repeat the preview command without `--output`, adding `--draft "vX.Y.Z@$DEPLOYED_SHA"` with the reviewed version. This requires contents write access. The only remote change is a draft for the exact commit. Keep the first HTML comment intact. It binds the version to the SHA, build run and frontend digest. Review public wording, evidence link and exact target before manual publication. Submit the dated changelog via the normal PR process, preserving subsequent additions.
+4. On failure, check existing drafts and tags before retrying. A matching draft is left untouched. Resolve conflicts manually without moving tags. If artifacts have expired or smoke checks failed, stop and obtain fresh verified evidence. A rollback uses the existing rollback procedure above. Do not create another version for the restored build.
+
+The footer matches the embedded build identity against the deployed frontend manifest and published release metadata. The backend caches the public GitHub catalog for ten minutes and retries outages after two minutes. Reload after refresh. Missing evidence displays an unavailable state, while a verified build without a matching public release displays Unreleased. Dev shows the short SHA. No GitHub credentials are required by the running application.
+
+For offline verification run `node --test scripts/public-release.test.mjs` and the backend tests. For the browser fixture, export `GITHUB_SHA=$(git rev-parse HEAD)` and `GITHUB_RUN_ID=123` in a temporary shell before both `npm --prefix frontend run build` and `npx playwright test tests/e2e/build-version.spec.ts`.
+
 ## Safety limitations / follow-up work
 - GitHub Actions artifacts currently have 90-day retention. A permanent immutable manifest and artifact store is required before treating long-term rollback and promotion as guaranteed.
 - ECR image tags are mutable unless repository tag immutability is configured. For true immutable promotion, deploy the verified digest (not a mutable SHA tag), or enforce tag immutability.
