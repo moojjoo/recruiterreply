@@ -122,6 +122,7 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromHours(1), QueueLimit = 0 }));
 });
 builder.Services.AddHttpClient();
+builder.Services.AddSingleton<PublicReleaseCatalog>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<FrontendTelemetryQueue>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FrontendTelemetryQueue>());
@@ -506,6 +507,10 @@ Func<RecruiterReplyDbContext, IDefaultUserService, TimeProvider, CancellationTok
 };
 app.MapGet("/health/crud", healthCrudHandler).RequireAuthorization();
 app.MapGet("/api/health/crud", healthCrudHandler).RequireAuthorization();
+
+app.MapGet("/api/public-releases", async (PublicReleaseCatalog releases, CancellationToken token) =>
+    await releases.GetAsync(token) is { } builds ? Results.Ok(builds) : Results.StatusCode(503))
+    .AllowAnonymous();
 
 app.MapControllers();
 
