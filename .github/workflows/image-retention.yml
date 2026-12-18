@@ -2,25 +2,9 @@ name: EC2 Backend Image Retention
 
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Preview candidates or apply the approved deletion plan
-        required: true
-        type: choice
-        default: preview
-        options:
-          - preview
-          - apply
-      confirmation:
-        description: For apply, enter DELETE-DEV10-TEST5-PROD4
-        required: false
-        type: string
-      expected_plan_digest:
-        description: For apply, paste the SHA-256 plan_digest from the approved preview
-        required: false
-        type: string
 
 permissions:
+  actions: read
   contents: read
   deployments: read
   id-token: write
@@ -34,6 +18,7 @@ env:
 
 jobs:
   retain:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: dev
     steps:
@@ -42,29 +27,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate apply confirmation
-        if: inputs.mode == 'apply'
-        env:
-          CONFIRMATION: ${{ inputs.confirmation }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
-        run: |
-          set -euo pipefail
-          if [[ "$CONFIRMATION" != 'DELETE-DEV10-TEST5-PROD4' ]]; then
-            echo "::error::Apply requires the exact confirmation DELETE-DEV10-TEST5-PROD4"
-            exit 1
-          fi
-          if [[ ! "$EXPECTED_PLAN_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
-            echo "::error::Apply requires the 64-character plan_digest from the approved preview"
-            exit 1
-          fi
-
       - name: Resolve successful environment histories
         id: retention-policy
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const resolvePolicy = require('./.github/scripts/resolve-image-retention-policy.cjs');
-            const policy = await resolvePolicy({github, context, core});
+            const policy = await resolvePolicy({github, context, core, ec2Preview: true});
             core.setOutput('policy_b64', Buffer.from(JSON.stringify(policy)).toString('base64'));
 
       - name: Resolve AWS auth inputs
@@ -86,40 +55,22 @@ jobs:
           role-to-assume: ${{ steps.aws-auth.outputs.role_to_assume }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Run locked image retention operation
+      - name: Run locked image retention preview
         env:
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID || secrets.EC2_INSTANCE_ID }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
-          MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ github.token }}
           RETENTION_POLICY_B64: ${{ steps.retention-policy.outputs.policy_b64 }}
         run: |
           set -euo pipefail
           : "${EC2_INSTANCE_ID:?EC2_INSTANCE_ID is required}"
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
           REPO="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/recruiterreply-backend"
-          APPLY_ARG=''
-          EXPECTED_ARG=''
-          if [[ "$MODE" == 'apply' ]]; then
-            APPLY_ARG='--apply'
-            EXPECTED_ARG="--expected-plan-digest $EXPECTED_PLAN_DIGEST"
-          fi
-
-          COMMANDS_JSON=$(jq -n \
-            --arg repo "$REPO" \
-            --arg policy_b64 "$RETENTION_POLICY_B64" \
-            --arg apply_arg "$APPLY_ARG" \
-            --arg expected_arg "$EXPECTED_ARG" \
-            '{commands: [
-              "set -eu",
-              "POLICY=$(mktemp /tmp/recruiterreply-image-retention.XXXXXX); trap '\''rm -f -- \"$POLICY\"'\'' EXIT",
-              "printf %s \($policy_b64) | base64 -d > \"$POLICY\"",
-              "sudo /usr/local/sbin/recruiterreply-image-prune --repo \($repo) --policy-file \"$POLICY\" \($apply_arg) \($expected_arg)"
-            ]}')
+          COMMANDS_JSON=$(python3 scripts/retention_evidence.py "$REPO")
 
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name AWS-RunShellScript \
-            --comment "RecruiterReply backend image retention: $MODE" \
+            --comment "RecruiterReply backend image retention: preview" \
             --parameters "$COMMANDS_JSON" \
             --query 'Command.CommandId' \
             --output text)
@@ -134,7 +85,7 @@ jobs:
           echo "$STDOUT"
           [[ -z "$STDERR" || "$STDERR" == null ]] || echo "$STDERR"
           [[ "$STATUS" == Success ]] || { echo "::error::Image retention failed with status $STATUS"; exit 1; }
-          grep -q "^SUMMARY .*\"mode\": \"$MODE\"" <<< "$STDOUT" || {
-            echo "::error::Image retention did not emit the expected $MODE summary"
+          grep -q "^SUMMARY .*\"mode\": \"preview\"" <<< "$STDOUT" || {
+            echo "::error::Image retention did not emit the expected preview summary"
             exit 1
           }

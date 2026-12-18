@@ -126,3 +126,26 @@ test('never returns a partial policy after a failed or inconsistent page', async
     assert.ok(tools.calls.length <= 2);
   }
 });
+
+test('EC2 preview excludes successful builds and maintenance jobs from Dev rollback history', async () => {
+  const tools = harness({
+    dev: [SHA.failed, SHA.current, SHA.dev].map(sha => ({sha, state:'success'})),
+    test: [{sha: SHA.test, state:'success'}], prod: [{sha: SHA.prod, state:'success'}]
+  });
+  const fetch = tools.github.graphql;
+  tools.github.graphql = async (...args) => {
+    const page = await fetch(...args);
+    page.repository.deployments.nodes.forEach((row, i) => {
+      row.latestStatus.logUrl = 'https://github.com/owner/repo/actions/runs/42/job/' + i;
+    });
+    return page;
+  };
+  tools.github.request = async (endpoint, {job_id}) => ({data: {
+    id: Number(job_id), run_id: 42, head_sha: [SHA.failed, SHA.current, SHA.dev][job_id],
+    name: ['build', 'retain', 'deploy-dev / promote'][job_id], conclusion: 'success'
+  }});
+  const args = {...tools, ec2Preview: true};
+  assert.deepEqual((await resolvePolicy(args)).dev, [SHA.dev]);
+  tools.github.request = async () => ({data: {run_id: 43}});
+  await assert.rejects(resolvePolicy(args), /Mismatched Dev deployment/);
+});

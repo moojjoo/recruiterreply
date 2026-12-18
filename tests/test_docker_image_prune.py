@@ -1,5 +1,10 @@
 """Unit tests for the image retention selection algorithm (no Docker required)."""
 import importlib.util
+import base64
+import hashlib
+import io
+import json
+import zipfile
 from datetime import datetime, timezone
 import pathlib
 import subprocess
@@ -187,17 +192,151 @@ class RetentionTests(unittest.TestCase):
         self.assertLess(workflow.index("Backend health check failed"),
                         workflow.index("- name: Preview backend image retention"))
         self.assertIn('grep -q \'^SUMMARY .*"mode": "preview"\'', workflow)
-        self.assertIn("--policy-file", workflow)
+        self.assertIn("RETENTION_POLICY_B64:", workflow)
         self.assertIn("deployments: read", workflow)
-        self.assertEqual(workflow.count("recruiterreply-image-prune --repo"), 1)
+        self.assertEqual(workflow.count("python3 scripts/retention_evidence.py"), 1)
         self.assertNotIn("recruiterreply-image-prune --apply", workflow)
 
-    def test_manual_apply_requires_confirmation_and_preview_digest(self):
+    def test_manual_dispatch_can_only_preview_without_host_installation(self):
         workflow = (SCRIPT.parents[1] / ".github/workflows/image-retention.yml").read_text()
-        self.assertIn("DELETE-DEV10-TEST5-PROD4", workflow)
-        self.assertIn("expected_plan_digest", workflow)
-        self.assertIn("--expected-plan-digest", workflow)
-        self.assertIn("--apply", workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("python3 scripts/retention_evidence.py", workflow)
+        for forbidden in ("--apply", "inputs.mode", "/usr/local/sbin/", "actions: write"):
+            self.assertNotIn(forbidden, workflow)
+
+
+spec = importlib.util.spec_from_file_location("retention_evidence", SCRIPT.with_name("retention_evidence.py"))
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+
+
+class DigestPreviewTests(unittest.TestCase):
+    repo = "123456789012.dkr.ecr.us-east-1.amazonaws.com/recruiterreply-backend"
+    now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.policy = {env: [str(n) * 40] for n, env in enumerate(("dev", "test", "prod"), 1)}
+        self.mapping = {f"{env}:{tags[0]}": "sha256:" + tags[0][0] * 64
+                        for env, tags in self.policy.items()}
+        self.evidence = {"repository": self.repo, "digests": self.mapping, "gaps": []}
+
+    def image(self, n, **fields):
+        ref = f"{self.repo}@sha256:{str(n) * 64}"
+        return {"Id": f"sha256:{n:064x}", "Created": "2026-11-01T00:00:00Z",
+                "RepoTags": [ref], "RepoDigests": [ref], **fields}
+
+    def plan(self, images, pins=(), **options):
+        return module.plan_with_policy(images, pins, self.repo, self.policy, now=self.now,
+                                       evidence=options.get("evidence", self.evidence))
+
+    def test_exact_repository_duplicate_fields_and_old_rollback_images(self):
+        foreign = self.image(0, RepoTags=[], RepoDigests=[self.repo + "-copy@sha256:" + "0" * 64])
+        images = [self.image(n) for n in range(1, 7)]
+        images[3]["RepoTags"] = None
+        images[4]["RepoDigests"] = None
+        images[5]["RepoTags"].append(self.repo + ":" + "a" * 40)
+        backend, pinned, retained, candidates = self.plan(images + [foreign])
+        self.assertEqual((len(backend), len(pinned), len(retained), len(candidates)), (6, 0, 3, 3))
+        self.assertCountEqual(retained, images[:3])
+
+    def test_protects_stopped_containers_ages_and_ambiguous_references(self):
+        images = [self.image(4), self.image(5, Created="unknown"),
+                  self.image(6, Created="2026-12-04T00:00:00Z"),
+                  self.image(7, RepoTags=["postgres:16"]),
+                  self.image(8, RepoTags=[self.repo + ":operator"]),
+                  self.image(9, RepoDigests=self.image(4)["RepoDigests"])]
+        _, pinned, retained, candidates = self.plan(images, {images[0]["Id"]})
+        self.assertEqual(pinned, images[:1])
+        self.assertEqual(len(retained), 5)
+        self.assertFalse(candidates)
+
+    def test_unverified_mapping_blocks_digest_candidates(self):
+        for evidence in [None, {}, dict(self.evidence, gaps=["conflict"]),
+                         dict(self.evidence, repository="different"),
+                         dict(self.evidence, digests={})]:
+            self.assertFalse(self.plan([self.image(4)], evidence=evidence)[3])
+
+    def test_reference_and_evidence_changes_invalidate_fingerprint(self):
+        def fingerprint(image, pins=()):
+            return module.plan_digest(self.repo, self.policy, *self.plan([image], pins)[1:], self.evidence)
+        image = self.image(4)
+        initial = fingerprint(image)
+        self.assertNotEqual(initial, fingerprint(image, {image["Id"]}))
+        self.assertNotEqual(initial, fingerprint(dict(image, RepoDigests=[])))
+        self.mapping["prod:" + "3" * 40] = "sha256:" + "b" * 64
+        self.assertNotEqual(initial, fingerprint(image))
+
+    def test_manual_apply_is_rejected_for_digest_inventory(self):
+        with mock.patch.object(sys, "argv", [str(SCRIPT), "--repo", self.repo, "--apply"]), \
+             mock.patch.object(module, "inspect_images", return_value=[self.image(4)]), \
+             mock.patch.object(module, "referenced_images", return_value=set()), \
+             mock.patch.object(module, "disk_metrics"), mock.patch.object(module, "remove_candidates") as remove, \
+             mock.patch.object(module.fcntl, "flock"), mock.patch("builtins.open", mock.mock_open()):
+            self.assertEqual(module.main(), 2)
+            remove.assert_not_called()
+
+    def test_manifest_archive_and_origin_validation_including_legacy_run_url(self):
+        sha = self.policy["prod"][0]
+        run = {"id": 42, "repository": {"id": 9, "full_name": runner.REPOSITORY},
+               "head_repository": {"id": 9}, "head_branch": "main", "conclusion": "success",
+               "event": "workflow_dispatch", "path": ".github/workflows/promote-prod.yml", "run_attempt": 1}
+        record = {"schema_version": 1, "environment": "prod", "sha": sha, "status": "success",
+                  "run_url": f"https://github.com/{runner.REPOSITORY}/actions/runs/42",
+                  "backend_digest": self.mapping["prod:" + sha]}
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("release-manifest.json", json.dumps(record))
+        artifact = {"workflow_run": {"id": 42}, "id": 7, "size_in_bytes": len(data.getvalue()),
+                    "expired": False, "digest": "sha256:" + hashlib.sha256(data.getvalue()).hexdigest()}
+        with mock.patch.object(runner, "github", side_effect=lambda path:
+                               data.getvalue() if path.endswith("/zip") else json.dumps(run)):
+            self.assertEqual(runner.manifest_digest("prod", sha, artifact), record["backend_digest"])
+            with self.assertRaises(ValueError):
+                runner.manifest_digest("prod", sha, dict(artifact, digest="invalid"))
+            with self.assertRaises(ValueError):
+                runner.manifest_digest("prod", "c" * 40, artifact)
+            run["head_branch"] = "feature"
+            with self.assertRaises(ValueError):
+                runner.manifest_digest("prod", sha, artifact)
+
+    def test_registry_conflict_blocks_preview_and_current_release_uses_verified_digest(self):
+        rows = [{"imageTags": [k.split(":")[1]], "imageDigest": v} for k, v in self.mapping.items()]
+        current = ("dev", "1" * 40, rows[0]["imageDigest"])
+        with mock.patch.object(runner.subprocess, "check_output", side_effect=lambda *a, **kw:
+                               json.dumps({"imageDetails": rows})), \
+             mock.patch.object(runner, "release_digest", side_effect=lambda env, sha, current:
+                               self.mapping[f"{env}:{sha}"]) as read:
+            self.assertEqual(runner.resolve(self.policy, self.repo, current), self.evidence)
+            self.assertEqual(read.call_count, 3)
+            read.assert_any_call(*current)
+            rows[1]["imageDigest"] = "sha256:" + "9" * 64
+            result = runner.resolve(self.policy, self.repo, current)
+            self.assertTrue(result["gaps"])
+            self.assertFalse(self.plan([self.image(4)], evidence=result)[3])
+
+    def test_in_flight_release_must_agree_with_existing_manifests(self):
+        sha = self.policy["dev"][0]
+        digest = self.mapping["dev:" + sha]
+        listing = {"total_count": 0, "artifacts": []}
+        with mock.patch.object(runner, "github", side_effect=lambda path: json.dumps(listing)), \
+             mock.patch.object(runner, "manifest_digest", return_value=digest):
+            self.assertEqual(runner.release_digest("dev", sha, digest), digest)
+            with self.assertRaisesRegex(ValueError, "no verified"):
+                runner.release_digest("dev", sha)
+            listing.update(total_count=1, artifacts=[{"name": "release-manifest-dev-" + sha}])
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                runner.release_digest("dev", sha, "sha256:" + "9" * 64)
+
+    def test_transport_is_preview_only_and_contains_no_credentials(self):
+        with mock.patch.object(runner, "resolve", return_value=self.evidence), \
+             mock.patch.dict("os.environ", {"GH_TOKEN": "sentinel-token"}):
+            commands = runner.preview_commands(self.policy, self.repo)["commands"]
+        self.assertNotIn("sentinel-token", str(commands))
+        self.assertNotIn("--apply", str(commands))
+        self.assertIn("--preview-evidence-b64", commands[-1])
+        self.assertIn("--policy-file", commands[-1])
+        self.assertEqual(json.loads(base64.b64decode(commands[-1].split()[-1])), self.evidence)
 
 
 if __name__ == "__main__":
