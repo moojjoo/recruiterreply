@@ -101,3 +101,46 @@ test('high-risk readiness requires valid owner authorization in addition to ever
  assert.equal(validateReadiness(x).eligible,false);
  assert.equal(validateReadiness({...x,ownerAuthorization:true}).eligible,true);
 });
+
+test('#926 routine script tests need CI and review resolution but no owner command', () => {
+  const input = valid();
+  input.changedFiles = [{filename: '.github/scripts/report-dev-reconciliation.test.cjs', status: 'modified'}];
+  assert.equal(validateReadiness(input).eligible, true);
+  assert.equal(validateReadiness({...input, checks: input.checks.slice(1)}).eligible, false);
+  input.checks[0].conclusion = 'failure';
+  assert.equal(validateReadiness(input).eligible, false);
+  input.checks[0].conclusion = 'success';
+  assert.equal(validateReadiness({...input, threads: [{isResolved:false}]}).eligible, false);
+  assert.equal(classifyRisk([...input.changedFiles,
+    {filename: '.github/scripts/tests/sample.test.mjs', status: 'added'},
+    {filename: '.github/scripts/tests/test_example.py', status: 'modified'}
+  ]), 'medium');
+});
+
+test('script-test exception excludes privileged tests, mixed PRs and path changes', () => {
+  const filename = '.github/scripts/tests/sample.test.cjs';
+  for (const item of [
+    '.github/scripts/tests/rr709-dev-plan-summary.test.cjs',
+    '.github/scripts/tests/terraform-readonly-audit.test.cjs',
+    '.github/scripts/tests/test_terraform_audit_inputs.py',
+    '.github/scripts/pr-readiness.cjs',
+    '.github/workflows/execute-pr-automation.yml',
+    '.github/scripts/tests/../helper.test.cjs',
+    '.github/scripts/tests/nested/helper.test.cjs',
+    '.github/scripts/tests/sample.test.cjs.bak',
+    {filename, status:'removed'},
+    {filename, status:'renamed', previous_filename:'README.md'},
+    {filename, status:'copied'},
+    {filename}
+  ]) {
+    assert.equal(classifyRisk([filename, item]), 'high', JSON.stringify(item));
+  }
+});
+
+test('renaming a script test out of the protected tree still requires authorization', () => {
+  assert.equal(classifyRisk([{
+    status: 'renamed',
+    previous_filename: '.github/scripts/report-dev-reconciliation.test.cjs',
+    filename: 'docs/report.md'
+  }]), 'high');
+});
