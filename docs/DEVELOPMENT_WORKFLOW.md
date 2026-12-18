@@ -123,3 +123,9 @@ The main ruleset requires `PR readiness policy` from GitHub Actions (app 15368) 
 - For high-risk changes, wait for the readiness check on the final head, review that head and issue the owner command described above. Authorization is checked at evaluation time. A rejected protected merge must return to a blocking result. After correcting a blocker, comment on the PR to request reevaluation. A new head requires a fresh grant.
 - Missing scope, incomplete file lists and forks cannot obtain a pass. Import reviewed fork contributions onto a repository branch. Never run contributor code in the trusted job.
 - If the check is missing or stale, inspect PR Automation Signal and Execute PR Automation for the exact head. Correct the PR metadata or rerun the signal. During an outage, pause merges and open an incident issue. Restore the trusted publisher, verify a blocked and an eligible case, and record the ruleset audit before resuming. Any emergency ruleset change requires separate owner approval. Do not use an administrator merge to skip the gate.
+
+### Routine script tests (#927)
+
+A PR limited to added or modified Node unit tests directly in `.github/scripts` or `.github/scripts/tests` (simple names ending in `.test.cjs`, `.test.mjs` or `.test.js`) or Python `test_*.py` files directly in the tests folder follows the routine path. Independent AI review, issue linkage, CI and readiness still apply. No owner command is needed.
+
+The three tests run by the Terraform audit job retain owner authorization because the job can request a cloud identity token. Keep `privilegedTests` in `pr-readiness.cjs` current when granting a job credentials or write access. Mixed PRs, renamed or deleted script tests, executable helpers and workflow changes retain the existing sensitive-path rules.

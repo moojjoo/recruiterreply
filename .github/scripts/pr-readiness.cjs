@@ -5,8 +5,24 @@
 // they keep owner review even though they are Markdown.
 const sensitiveDocument = /(?:^|[\/_.-])(?:auth\w*|security|secrets?|iam|cognito|password\w*|mfa|billing|payments?|stripe|subscriptions?|webhooks?|deploy\w*|release\w*|rollout|promotion|prod|production|migrations?|infra\w*|terraform|ec2|cloudfront|ses|lockdown|policy|policies|rollback|agents?|claude|gemini|copilot|cursor|codex|instructions?|prompts?|skills?|workflows?|rulesets?|governance|compliance|privacy|legal|terms|licen[cs]e|identity|consent|dependabot|automerge|codeql|docker|retention|cmd|commands?|conduct)(?=[\/_.-]|$)/i;
 
+// These tests also execute in terraform-readonly-audit.yml with id-token: write.
+const privilegedTests = new Set([
+  '.github/scripts/tests/test_terraform_audit_inputs.py',
+  '.github/scripts/tests/rr709-dev-plan-summary.test.cjs',
+  '.github/scripts/tests/terraform-readonly-audit.test.cjs',
+]);
+
+function isRoutineScriptTest(item) {
+  const path = typeof item === 'string' ? item : item?.filename;
+  if (typeof path !== 'string' || privilegedTests.has(path)) return false;
+  if (typeof item !== 'string' && (item.previous_filename || !['added', 'modified'].includes(item.status))) return false;
+  return /^\.github\/scripts\/(?:tests\/)?[a-zA-Z0-9_-]+\.test\.[cm]?js$/.test(path) ||
+    /^\.github\/scripts\/tests\/test_[a-zA-Z0-9_]+\.py$/.test(path);
+}
+
 function classifyRisk(files) {
   if (!Array.isArray(files) || !files.length) return 'high';
+  if (files.every(isRoutineScriptTest)) return 'medium';
   let tier = 'low';
   const policyDocument = /(^|\/)(?:AGENTS|CLAUDE|GEMINI|SECURITY|CONTRIBUTING|COPILOT-INSTRUCTIONS|DEVELOPMENT_WORKFLOW|RELEASE_PROMOTION|DATABASE_MIGRATION_POLICY|GITHUB_ACTIONS_WORKFLOW_INVENTORY)\.md$/i;
   for (const item of files) {
@@ -15,7 +31,7 @@ function classifyRisk(files) {
     const status = typeof item === 'object' && item ? item.status : undefined;
     if (typeof f !== 'string' || !f || f.includes('..') || f.startsWith('/') || f.includes('\\') ||
         (status && !['added','modified','removed','renamed','copied','changed'].includes(status))) return 'high';
-    if (status === 'renamed' && (!previous || classifyRisk([previous]) === 'high')) return 'high';
+    if (status === 'renamed' && (!previous || isRoutineScriptTest(previous) || classifyRisk([previous]) === 'high')) return 'high';
     if (status === 'removed') return 'high';
     const sensitive = /(^|\/)(\.github|infra|infrastructure|terraform|migrations|secrets|iam|auth|security|payments?|billing|stripe|webhooks?|deploy|release|scripts)(\/|$)|(^|\/)(Dockerfile|docker-compose[^/]*|package(?:-lock)?\.json|.*\.tf(?:vars)?|.*\.ya?ml|.*\.csproj|.*\.sln|.*\.props|.*\.targets|.*\.env[^/]*)$/i;
     if (sensitive.test(f) || policyDocument.test(f)) return 'high';
