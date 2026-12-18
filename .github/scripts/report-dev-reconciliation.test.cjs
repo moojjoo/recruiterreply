@@ -9,12 +9,21 @@ assert.deepEqual(ids('refs #314\nDEV-COMPLETES: #316', marker), [316]);
 function check(body, issue = {}) {
   return inspect({ body }, { number: 320, body: '', labels: [], ...issue });
 }
-const partial = check('Refs #320\n- [ ] Tests', { body: '- [ ] Validate' });
+const partial = check('Refs #320\n## Acceptance criteria\n- [ ] Tests', { body: '- [ ] Validate' });
 assert(partial.some(x => x.includes('final Dev-Completes')));
-assert(partial.some(x => x.includes('unfinished')));
+assert(partial.includes('unfinished issue acceptance checklist'));
+assert(partial.includes('unfinished PR acceptance checklist'));
 assert(partial.some(x => x.includes('not independently verified')));
 
-const approved = check('Dev-Completes: #320\n- [x] Tests', {
+const unheaded = check('Dev-Completes: #320\n- [x] Tests');
+assert(unheaded.includes('unfinished PR acceptance checklist'));
+
+const completed = 'Dev-Completes: #320\n## Acceptance criteria\n- [x] Tests';
+const pendingValidation = check(completed + '\n## Post-merge validation\n- [ ] Verify Dev');
+assert(pendingValidation.includes('unfinished post-merge validation checklist'));
+assert(!pendingValidation.includes('unfinished PR acceptance checklist'));
+
+const approved = check(completed, {
   labels: [{ name: 'dev-acceptance-verified' }],
   body: '- [x] Validate'
 });
