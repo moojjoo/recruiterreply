@@ -15,13 +15,13 @@ namespace RecruiterReply.Tests.Integration;
 [Collection("BillingPostgres")]
 public sealed class BillingWebhookPostgresTests
 {
+    private const string ConnectionVariable = "BILLING_TEST_DATABASE_URL";
     private const string WebhookSecret = "whsec_test_secret";
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task DuplicateAndConcurrentDeliveriesAreCountedOnce()
     {
-        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
 
         var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>().UseNpgsql(connection).Options;
         var suffix = Guid.NewGuid().ToString("N");

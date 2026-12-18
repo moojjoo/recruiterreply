@@ -15,14 +15,14 @@ namespace RecruiterReply.Tests.Integration;
 // environment.
 public sealed class IdentityLinkPostgresTests
 {
-    private static readonly string? Connection = Environment.GetEnvironmentVariable("IDENTITY_LINK_TEST_DATABASE_URL");
+    private const string ConnectionVariable = "IDENTITY_LINK_TEST_DATABASE_URL";
+    private static readonly string? Connection = Environment.GetEnvironmentVariable(ConnectionVariable);
     private static readonly DateTimeOffset Now = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
     private readonly IDataProtectionProvider _protection = new EphemeralDataProtectionProvider();
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task MigrationPreservesLegacyRowsAndEnforcesConstraints()
     {
-        if (string.IsNullOrWhiteSpace(Connection)) return;
         // Down needs a database with no multi-identity profiles, so this test owns a fresh one.
         var databaseName = $"rr_identity_migration_{Guid.NewGuid():N}";
         // PostgreSQL database identifiers cannot be bound as value parameters.
@@ -101,10 +101,9 @@ public sealed class IdentityLinkPostgresTests
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task ConcurrentLinksForTheSameMethodCommitAtMostOne()
     {
-        if (string.IsNullOrWhiteSpace(Connection)) return;
         await using (var setup = Context()) await setup.Database.MigrateAsync();
         var (userId, fingerprint) = await NewEmailUserAsync();
 
@@ -126,10 +125,9 @@ public sealed class IdentityLinkPostgresTests
             identity.UserId == userId && identity.Method == IdentityMethods.Google && identity.RevokedAt == null));
     }
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task ConcurrentClaimsOfOneSubjectByTwoProfilesCommitAtMostOne()
     {
-        if (string.IsNullOrWhiteSpace(Connection)) return;
         await using (var setup = Context()) await setup.Database.MigrateAsync();
         var first = await NewEmailUserAsync();
         var second = await NewEmailUserAsync();
@@ -151,10 +149,9 @@ public sealed class IdentityLinkPostgresTests
         Assert.Equal(1, await check.UserIdentities.CountAsync(identity => identity.Subject == subject));
     }
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task FailedCommitRollsBackTheReplacement()
     {
-        if (string.IsNullOrWhiteSpace(Connection)) return;
         await using (var setup = Context()) await setup.Database.MigrateAsync();
         var (userId, _) = await NewEmailUserAsync();
         var oldGoogle = $"old-google-{Guid.NewGuid():N}";

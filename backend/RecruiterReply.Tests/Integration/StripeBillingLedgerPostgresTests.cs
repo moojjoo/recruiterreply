@@ -19,13 +19,13 @@ namespace RecruiterReply.Tests.Integration;
 [Collection("BillingPostgres")]
 public sealed class StripeBillingLedgerPostgresTests
 {
+    private const string ConnectionVariable = "BILLING_TEST_DATABASE_URL";
     private const string WebhookSecret = "whsec_test_secret";
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task DuplicateConcurrentBackfilledAndOutOfOrderDeliveriesReconcileOnce()
     {
-        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
 
         var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>().UseNpgsql(connection).Options;
         var s = Guid.NewGuid().ToString("N");
@@ -75,11 +75,10 @@ public sealed class StripeBillingLedgerPostgresTests
         }
     }
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task AiUsageIsRecordedWithPlanAndAggregatedByMonth()
     {
-        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
 
         var services = new ServiceCollection();
         services.AddDbContext<RecruiterReplyDbContext>(o => o.UseNpgsql(connection));
@@ -127,11 +126,10 @@ public sealed class StripeBillingLedgerPostgresTests
         }
     }
 
-    [Fact]
+    [PostgresFact(ConnectionVariable)]
     public async Task PaidInvoiceStoresTaxAndFillsStripeFeeOnRedelivery()
     {
-        var connection = Environment.GetEnvironmentVariable("BILLING_TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
 
         var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>().UseNpgsql(connection).Options;
         var s = Guid.NewGuid().ToString("N");

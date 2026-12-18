@@ -11,11 +11,12 @@ namespace RecruiterReply.Tests.Integration;
 // Never point CAREER_AGENT_TEST_DATABASE_URL at a shared environment.
 public sealed class CareerAgentProfilePostgresTests
 {
-    [Fact]
+    private const string ConnectionVariable = "CAREER_AGENT_TEST_DATABASE_URL";
+
+    [PostgresFact(ConnectionVariable)]
     public async Task MigrationRoundTripConstraintsAndRollbackWorkOnPostgres()
     {
-        var connection = Environment.GetEnvironmentVariable("CAREER_AGENT_TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
 
         var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>().UseNpgsql(connection).Options;
         await using var db = new RecruiterReplyDbContext(options);
@@ -51,12 +52,17 @@ public sealed class CareerAgentProfilePostgresTests
         await db.Users.Where(u => u.Id == user.Id).ExecuteDeleteAsync();
         Assert.Null(await repository.GetAsync(user.Id));
 
-        // Rolling back removes only this table, and the migration can be applied again.
+        // Rolling back to the preceding migration also reverts every later migration.
+        // Check the exact pending sequence, including the career profile migration itself.
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync(previous);
-        Assert.Equal([migration], await db.Database.GetPendingMigrationsAsync());
+        var expectedPending = db.Database.GetMigrations().SkipWhile(m => m != migration);
+        Assert.Equal(expectedPending, await db.Database.GetPendingMigrationsAsync());
+        Assert.False(await db.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('public.career_agent_profiles') IS NOT NULL AS "Value" """).SingleAsync());
         Assert.Equal(0, await db.CareerProfiles.CountAsync());
         await db.Database.MigrateAsync();
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.Equal(0, await db.CareerAgentProfiles.CountAsync());
     }
 }
