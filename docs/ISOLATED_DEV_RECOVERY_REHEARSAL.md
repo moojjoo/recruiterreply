@@ -73,12 +73,12 @@ A terminated hosted runner could lose all of its local files.
 ## Hosted rehearsal proposal · disabled
 
 The [manual workflow](../.github/workflows/isolated-dev-recovery-rehearsal.yml)
-and [helper](../.github/scripts/synthetic_recovery.py) are for #831 synthetic
-evidence only. Source approval does not authorize activation, role creation,
+can only check the GitHub identity. The [synthetic recovery helper](../.github/scripts/synthetic_recovery.py)
+is unreachable from this caller. Source approval does not authorize activation, role creation,
 an upload, changes to the Terraform workflows or any infrastructure operation.
 The existing provisioner and recovery role retain their original permissions.
 
-The writer generates a fixture with one partial resource and a random challenge.
+In a future separately approved write mode, the writer would generate a fixture with one partial resource and a random challenge.
 It attempts an unbuffered first write to Linux `/dev/full`. Only the expected
 out-of-space error triggers encryption. This exercises a local failure with
 the original bytes still available. It cannot establish that Terraform will
@@ -102,14 +102,14 @@ by archive checksum. Only the independent custodian handles the real identity.
 ### Workflow identity before activation
 
 The [manual caller](../.github/workflows/isolated-dev-recovery-rehearsal.yml)
-pins the [reusable writer](https://github.com/moojjoo/recruiterreply/blob/f9c4e4d0b1cccf585d6473714521bd67bbff658c/.github/workflows/isolated-dev-recovery-writer.yml)
-from [PR #913](https://github.com/moojjoo/recruiterreply/pull/913).
-The proposed trust must require the following exact
+pins the [reusable writer](https://github.com/moojjoo/recruiterreply/blob/9c9297ffb967ed450a2000c9fca771254cdabc7f/.github/workflows/isolated-dev-recovery-writer.yml)
+from [PR #920](https://github.com/moojjoo/recruiterreply/pull/920).
+The diagnostic checks the following exact
 [GitHub job_workflow_ref](https://docs.github.com/en/actions/reference/security/oidc)
-using the [AWS claim mapping](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
+before any review of [AWS claim mapping](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
 
 ```text
-moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@f9c4e4d0b1cccf585d6473714521bd67bbff658c
+moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@9c9297ffb967ed450a2000c9fca771254cdabc7f
 ```
 
 The pin identifies the reviewed writer. The dispatch SHA must identify the
@@ -124,14 +124,13 @@ IDs, actor, caller, environment and pinned reusable workflow claims. Never
 log an OIDC token. The source change alone configures no trust, environment
 or activation variables. Keep dispatch disabled pending separate approval.
 
-### Identity-only check under review
+### Identity-only check
 
-The manual caller still uses the two-input writer pinned above. It cannot
-select this diagnostic. The proposed reusable workflow requires an explicit
-mode. A future caller change must pin the reviewed writer commit and pass
-the literal `identity` with no recipient for an identity check. Never count
-a skipped job or a green caller alone as proof. Require a successful
-`identity-check` job for the approved run and a skipped `synthetic-writer`.
+The caller accepts only `expected_sha` and passes the literal mode
+`identity` with no recipient. Its display name is part of the signed
+identity and must match the pinned verifier. A skipped job or green caller
+alone proves nothing. Verify the exact run and first attempt, successful
+`identity-check` job and verification step, and skipped `synthetic-writer`.
 
 Run the local tests without credentials from the repository root.
 
@@ -157,6 +156,15 @@ environment, current main revision and caller pin. The diagnostic uses
 scope for the pinned writer commit and the pending run. Verify there are
 no shadowing values. Keep all write activation variables absent.
 
+Only after separate approval of the diagnostic window, set the caller SHA
+and writer pin at their respective scopes. The owner dispatches from main
+with the reviewed caller SHA. While the protected job awaits review,
+bind the environment run ID to this dispatch. Recheck main, the exact pin,
+the owner, the first attempt and the pending job before approval. If any
+value is missing or unexpected, leave the job unapproved. After the attempt,
+withdraw all three diagnostic variables under the same authorization.
+Record only the revisions, run ID and outcome. Do not retry automatically.
+
 The identity job has no AWS authentication or storage step. Its token can
 carry the same audience and workflow identity as a write job. Keep AWS trust
 disabled during the diagnostic and until its tokens expire. Withdraw the
@@ -165,7 +173,7 @@ Only explicit `write` mode with a recipient hash can enter the write job.
 An identity pass alone cannot establish AWS policy enforcement, encrypted
 storage, independent recovery or Terraform failure handling.
 
-### Access plan requiring separate review
+### Future write access plan requiring separate review
 
 - Require a dedicated GitHub environment `isolated-dev-recovery-rehearsal`
   restricted to main, owner review, no administrator bypass. Verify it before
@@ -189,7 +197,11 @@ storage, independent recovery or Terraform failure handling.
   compatible with at least 30 days and any open investigation. No automatic
   cleanup. Any deletion requires separate approval.
 
-### Future owner window
+### Future write window
+
+This procedure is unavailable with the identity-only caller. It requires a
+separately reviewed caller change and fresh approval of the exact revision,
+access, variables, dispatch, storage and independent recovery procedure.
 
 1. After access review and separate authorization, configure the public age
    recipient as environment variable `RR831_REHEARSAL_RECIPIENT`. Independently

@@ -429,29 +429,32 @@ test('recovery identity helper passes its offline cases in isolation', () => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test('only the manual synthetic rehearsal may call the pinned writer with the two approved inputs', () => {
+test('only the manual identity diagnostic can call the pinned recovery workflow', () => {
   const directory = path.resolve(__dirname, '../../workflows');
   const caller = 'isolated-dev-recovery-rehearsal.yml';
   const writer = 'isolated-dev-recovery-writer.yml';
-  const pin = 'f9c4e4d0b1cccf585d6473714521bd67bbff658c';
-  const callers = fs.readdirSync(directory).filter(file => /\.ya?ml$/.test(file) &&
-    fs.readFileSync(path.join(directory, file), 'utf8').includes(writer));
+  const pin = '9c9297ffb967ed450a2000c9fca771254cdabc7f';
+  const callers = fs.readdirSync(directory).filter(file => /\.ya?ml$/i.test(file) &&
+    fs.readFileSync(path.join(directory, file), 'utf8').toLowerCase().includes(writer));
   assert.deepEqual(callers, [caller]);
   const source = fs.readFileSync(path.join(directory, caller), 'utf8');
-  assert.deepEqual(source.match(/^  [\w-]+:/gm), ['  workflow_dispatch:', '  synthetic-writer:']);
-  assert.match(source, /^permissions: \{\}$/m);
-  assert.deepEqual(source.match(/^      \w+:$/gm), ['      expected_sha:', '      recipient_sha256:']);
-  assert.equal(source.match(/type: string\n        required: true/g)?.length, 2);
-  assert.doesNotMatch(source, /secrets:|steps:|runs-on:|environment:|write-all/);
-  const [guard, job] = source.split('    if: >-\n')[1].split('    permissions:\n');
-  assert.deepEqual(guard.trim().split(/\s+&&\s+/), [
-    "github.repository == 'moojjoo/recruiterreply'", "github.actor_id == '6118065'",
-    "github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
-    'github.run_attempt == 1', 'github.sha == inputs.expected_sha', 'github.sha == vars.RR831_REHEARSAL_SHA',
-  ]);
-  assert.deepEqual(job.trim().split('\n').map(line => line.trim()), [
-    'contents: read', 'id-token: write', `uses: moojjoo/recruiterreply/.github/workflows/${writer}@${pin}`,
-    'with:', 'expected_sha: ${{ inputs.expected_sha }}', 'recipient_sha256: ${{ inputs.recipient_sha256 }}',
+  // Allowlist the complete caller so additional inputs, triggers and jobs cannot activate a write.
+  const lines = source.split('\n').filter(line => line.trim() && !line.trimStart().startsWith('#'));
+  assert.deepEqual(lines, [
+    'name: Rehearse isolated Dev recovery with synthetic data',
+    'on:', '  workflow_dispatch:', '    inputs:', '      expected_sha:',
+    '        description: Reviewed main commit', '        type: string', '        required: true',
+    'permissions: {}', 'jobs:', '  identity-check:', '    if: >-',
+    "      github.repository == 'moojjoo/recruiterreply' &&",
+    "      github.actor_id == '6118065' &&",
+    "      github.event_name == 'workflow_dispatch' &&",
+    "      github.ref == 'refs/heads/main' &&",
+    '      github.run_attempt == 1 &&',
+    '      github.sha == inputs.expected_sha &&',
+    '      github.sha == vars.RR831_IDENTITY_SHA',
+    '    permissions:', '      contents: read', '      id-token: write',
+    `    uses: moojjoo/recruiterreply/.github/workflows/${writer}@${pin}`,
+    '    with:', '      expected_sha: ${{ inputs.expected_sha }}', '      mode: identity',
   ]);
 });
 

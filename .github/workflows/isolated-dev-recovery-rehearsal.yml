@@ -7,15 +7,11 @@ on:
         description: Reviewed main commit
         type: string
         required: true
-      recipient_sha256:
-        description: Independently verified SHA-256 of the public age recipient without newline
-        type: string
-        required: true
 
 permissions: {}
 
 jobs:
-  synthetic-writer:
+  identity-check:
     # Repository variable, evaluated before the protected environment is loaded.
     if: >-
       github.repository == 'moojjoo/recruiterreply' &&
@@ -24,11 +20,11 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
       github.sha == inputs.expected_sha &&
-      github.sha == vars.RR831_REHEARSAL_SHA
+      github.sha == vars.RR831_IDENTITY_SHA
     permissions:
       contents: read
       id-token: write
-    uses: moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@f9c4e4d0b1cccf585d6473714521bd67bbff658c
+    uses: moojjoo/recruiterreply/.github/workflows/isolated-dev-recovery-writer.yml@9c9297ffb967ed450a2000c9fca771254cdabc7f
     with:
       expected_sha: ${{ inputs.expected_sha }}
-      recipient_sha256: ${{ inputs.recipient_sha256 }}
+      mode: identity
