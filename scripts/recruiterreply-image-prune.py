@@ -4,6 +4,7 @@
 Policy-based apply can require a preview digest to prevent stale approval.
 """
 import argparse
+import base64
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -87,32 +88,60 @@ def created_before(image, cutoff):
         return False
 
 
-def plan_with_policy(images, referenced, repo, policy, *, now=None):
+def target_digests(image, repo):
+    # containerd can repeat a digest reference in both Docker fields.
+    refs = set(image.get("RepoTags") or []) | set(image.get("RepoDigests") or [])
+    return sorted(ref for ref in refs if ref.startswith(repo + "@")
+                  and re.fullmatch(r"sha256:[a-f0-9]{64}", ref[len(repo) + 1:]))
+
+
+def evidence_complete(evidence, policy, repo):
+    expected = {f"{env}:{sha}" for env, shas in policy.items() for sha in shas[:LOCAL_RELEASE_FLOOR]}
+    return bool(evidence and evidence.get("repository") == repo and evidence.get("gaps") == []
+                and set(evidence.get("digests", {})) == expected
+                and all(re.fullmatch(r"sha256:[a-f0-9]{64}", d)
+                        for d in evidence["digests"].values()))
+
+
+def plan_with_policy(images, referenced, repo, policy, *, now=None, evidence=None):
     cutoff = (now if now is not None else datetime.now(timezone.utc)) - timedelta(
         days=LOCAL_RETENTION_DAYS)
-    backend = [i for i in images if target_tags(i, repo)]
+    backend = [i for i in images if target_tags(i, repo) or target_digests(i, repo)]
+    verified = evidence_complete(evidence, policy, repo)
+    rollback_refs = {f"{repo}@{d}" for d in evidence["digests"].values()} if verified else set()
+
+    def protected(image):
+        tags = target_tags(image, repo)
+        digests = target_digests(image, repo)
+        refs = set(image.get("RepoTags") or []) | set(image.get("RepoDigests") or [])
+        # Unknown namespaces, multiple digests and operator aliases stay local.
+        if refs != set(tags + digests) or len(digests) > 1:
+            return True
+        if not verified and (digests or evidence is not None):
+            return True
+        return (bool(rollback_refs.intersection(digests)) or bool(rollback_tags.intersection(tags))
+                or any(not FULL_SHA.fullmatch(tag[len(repo) + 1:]) for tag in tags)
+                or not created_before(image, cutoff))
+
     backend.sort(key=lambda i: (str(i.get("Created") or ""), i["Id"]), reverse=True)
     pinned = [i for i in backend if i["Id"] in referenced]
     rollback_tags = {f"{repo}:{sha}" for values in policy.values()
                      for sha in values[:LOCAL_RELEASE_FLOOR]}
-    retained = [i for i in backend if i["Id"] not in referenced and (
-        rollback_tags.intersection(target_tags(i, repo))
-        or any(not FULL_SHA.fullmatch(tag[len(repo) + 1:]) for tag in target_tags(i, repo))
-        or not created_before(i, cutoff)
-    )]
+    retained = [i for i in backend if i["Id"] not in referenced and protected(i)]
     protected_ids = {i["Id"] for i in pinned + retained}
     candidates = [i for i in backend if i["Id"] not in protected_ids]
     return backend, pinned, retained, candidates
 
 
-def plan_digest(repo, policy, pinned, retained, candidates):
+def plan_digest(repo, policy, pinned, retained, candidates, evidence=None):
     def image_state(images):
         return sorted(
-            ({"id": image["Id"], "tags": target_tags(image, repo)} for image in images),
+            ({"id": image["Id"], "tags": sorted(image.get("RepoTags") or []),
+              "digests": sorted(image.get("RepoDigests") or []), "created": image.get("Created")} for image in images),
             key=lambda image: (image["id"], image["tags"]),
         )
 
-    payload = {"repository": repo, "policy": policy,
+    payload = {"repository": repo, "policy": policy, "evidence": evidence,
                "pinned": image_state(pinned),
                "retained": image_state(retained),
                "candidates": image_state(candidates)}
@@ -163,11 +192,19 @@ def main():
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--keep", type=int, default=10)
     parser.add_argument("--policy-file")
+    parser.add_argument("--preview-evidence-b64")
     parser.add_argument("--expected-plan-digest")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.keep < 1 or not args.repo or ":" in args.repo:
         parser.error("--keep must be >= 1 and --repo must be an untagged repository")
+    evidence = None
+    if args.preview_evidence_b64 is not None:
+        if args.apply or not args.policy_file:
+            parser.error("digest evidence requires a policy and is preview-only")
+        evidence = json.loads(base64.b64decode(args.preview_evidence_b64, validate=True))
+        if not isinstance(evidence, dict):
+            parser.error("invalid evidence")
     # File lock prevents concurrent invocations of this script. Deployers must
     # also acquire this exact host-level lock before enabling unattended --apply.
     with open(LOCK, "a+") as lock:
@@ -186,11 +223,14 @@ def main():
                 print(f"ERROR: {error}", file=sys.stderr)
                 return 2
             backend, pinned, retained, candidates = plan_with_policy(
-                images, referenced_images(), args.repo, policy)
+                images, referenced_images(), args.repo, policy, evidence=evidence)
         else:
             backend, pinned, retained, candidates = plan(
                 images, referenced_images(), args.repo, args.keep)
-        digest = plan_digest(args.repo, policy, pinned, retained, candidates)
+        digest = plan_digest(args.repo, policy, pinned, retained, candidates, evidence)
+        if args.apply and any(target_digests(i, args.repo) for i in images):
+            print("ERROR: digest inventory is preview-only", file=sys.stderr)
+            return 2
         if args.expected_plan_digest and args.expected_plan_digest != digest:
             print("ERROR: current cleanup plan does not match the approved preview digest",
                   file=sys.stderr)
@@ -199,8 +239,6 @@ def main():
         print(f"Protected container images: {len(pinned)}")
         print(f"Retained policy images: {len(retained)}")
         print(f"Cleanup candidates: {len(candidates)}")
-        for image in candidates:
-            print("CANDIDATE", image["Id"], *target_tags(image, args.repo))
         print("PLAN", json.dumps({"repository": args.repo, "policy": policy,
             "plan_digest": digest, "protected_images": len(pinned),
             "retained_images": len(pinned) + len(retained),
@@ -208,11 +246,19 @@ def main():
         if not args.apply:
             print("PREVIEW ONLY — nothing deleted.")
             after = disk_metrics()
+            # Print the structured summary before optional detail so SSM output
+            # limits cannot hide the safety result on a host with many images.
             print("SUMMARY", json.dumps({"mode": "preview", "repository": args.repo,
+                "rollback_verified": evidence_complete(evidence, policy, args.repo) if policy else False,
+                "rollback_evidence": evidence,
+                "digest_only": sum(not target_tags(i, args.repo) for i in backend),
                 "backend_images": len(backend), "protected_images": len(pinned),
                 "retained_images": len(pinned) + len(retained), "candidate_images": len(candidates),
                 "policy": policy, "plan_digest": digest,
                 "before": before, "after": after}, sort_keys=True))
+            for image in candidates:
+                print("CANDIDATE", image["Id"], *target_tags(image, args.repo),
+                      *target_digests(image, args.repo))
             return 0
         # Apply remains manual and re-checks references immediately before removal.
         removed, skipped, failures = remove_candidates(candidates, args.repo)

@@ -106,6 +106,7 @@ jobs:
             const resolvePolicy = require('./.github/scripts/resolve-image-retention-policy.cjs');
             const policy = await resolvePolicy({
               github, context, core,
+              ec2Preview: true,
               currentEnvironment: process.env.CURRENT_ENVIRONMENT,
               currentSha: process.env.CURRENT_SHA
             });
@@ -865,6 +866,9 @@ jobs:
         env:
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID || secrets.EC2_INSTANCE_ID || 'i-0dbe396e361ea6d56' }}
           BACKEND_IMAGE: ${{ steps.verify-backend.outputs.backend_image }}
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_ENVIRONMENT: ${{ inputs.environment }}
+          CURRENT_SHA: ${{ inputs.sha }}
           RETENTION_POLICY_B64: ${{ steps.retention-policy.outputs.policy_b64 }}
         run: |
           set -euo pipefail
@@ -875,15 +879,8 @@ jobs:
           fi
 
           ECR_REGISTRY="${BACKEND_IMAGE%%/*}"
-          COMMANDS_JSON=$(jq -n \
-            --arg repo "$ECR_REGISTRY/recruiterreply-backend" \
-            --arg policy_b64 "$RETENTION_POLICY_B64" \
-            '{commands: [
-              "set -eu",
-              "POLICY=$(mktemp /tmp/recruiterreply-image-retention.XXXXXX); trap '\''rm -f -- \"$POLICY\"'\'' EXIT",
-              "printf %s \($policy_b64) | base64 -d > \"$POLICY\"",
-              "sudo /usr/local/sbin/recruiterreply-image-prune --repo \($repo) --policy-file \"$POLICY\""
-            ]}')
+          COMMANDS_JSON=$(python3 scripts/retention_evidence.py "$ECR_REGISTRY/recruiterreply-backend" \
+            "$CURRENT_ENVIRONMENT" "$CURRENT_SHA" "${BACKEND_IMAGE##*@}")
 
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \

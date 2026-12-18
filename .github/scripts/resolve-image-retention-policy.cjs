@@ -10,14 +10,32 @@ const HISTORY = `query RetentionHistory($owner: String!, $repo: String!, $enviro
     deployments(environments: [$environment], first: 100, after: $after,
                 orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount
-      nodes { commitOid latestStatus { state } }
+      nodes { commitOid latestStatus { state logUrl } }
       pageInfo { hasNextPage endCursor }
     }
   }
   rateLimit { remaining resetAt }
 }`;
 
-async function resolveImageRetentionPolicy({github, context, core, currentEnvironment, currentSha}) {
+// Build, smoke and maintenance jobs also publish successful Dev deployments.
+// Inspect only the recent successes needed for the EC2 rollback floor.
+async function isDevPromotion(github, owner, repo, deployment) {
+  const url = new URL(deployment.latestStatus.logUrl);
+  const match = url.pathname.match(/^\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/job\/(\d+)$/);
+  if (url.origin !== 'https://github.com' || !match || match[1] !== owner || match[2] !== repo) {
+    throw new Error('Untraceable Dev deployment job');
+  }
+  const {data: job} = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}', {
+    owner, repo, job_id: match[4]
+  });
+  if (String(job.id) !== match[4] || String(job.run_id) !== match[3] ||
+      job.head_sha !== deployment.commitOid || job.conclusion !== 'success') {
+    throw new Error('Mismatched Dev deployment job');
+  }
+  return job.name === 'deploy-dev / promote';
+}
+
+async function resolveImageRetentionPolicy({github, context, core, currentEnvironment, currentSha, ec2Preview = false}) {
   const {owner, repo} = context.repo;
   const policy = {};
   let budget;
@@ -27,7 +45,9 @@ async function resolveImageRetentionPolicy({github, context, core, currentEnviro
     throw new Error('Current deployment must identify dev, test, or prod with a full lowercase commit SHA');
   }
 
-  for (const [environment, limit] of Object.entries(LIMITS)) {
+  for (const [environment, historyLimit] of Object.entries(LIMITS)) {
+    const verifyDev = ec2Preview && environment === 'dev';
+    const limit = verifyDev ? 3 : historyLimit;
     const shas = [];
     if (environment === currentEnvironment) shas.push(currentSha);
 
@@ -61,6 +81,7 @@ async function resolveImageRetentionPolicy({github, context, core, currentEnviro
         // A new deployment can have no status yet. Only the latest success counts.
         const {commitOid, latestStatus} = deployment;
         if (latestStatus?.state !== 'SUCCESS' || !FULL_SHA.test(commitOid) || shas.includes(commitOid)) continue;
+        if (verifyDev && !await isDevPromotion(github, owner, repo, deployment)) continue;
         shas.push(commitOid);
         if (shas.length === limit) break;
       }
