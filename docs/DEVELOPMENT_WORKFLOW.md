@@ -23,6 +23,23 @@
 - Pushes to `main` run `verify`, then `build`, then `deploy-dev`.
 - Manual dispatch runs `verify` on any branch, but runs `build` and `deploy-dev` only when dispatched on `main`.
 
+## Pre-merge integration tests
+
+On every PR to main, the required `verify` job runs `scripts/ci/integration.sh` after the ordinary .NET suite. The script creates a private PostgreSQL 16 cluster with generated credentials and fresh databases. Run it as a non-root user on Ubuntu 24.04 with PostgreSQL 16 server and client tools, Python 3, Node 24 and .NET 10. Use a clean checkout without local environment overrides and leave ports 5002 and 5173 free.
+
+```bash
+npm ci
+npm --prefix frontend ci
+npm --prefix frontend run build
+npx playwright install --with-deps chromium
+dotnet test backend/RecruiterReply.slnx -c Release
+bash scripts/ci/integration.sh
+```
+
+With no database configuration the ordinary suite reports the nine database cases as skipped. The integration step reruns them against PostgreSQL and checks their individual TRX results. A missing case, skip, failure or database startup error fails verification. Update `scripts/ci/verify-postgres-tests.py` when renaming or adding required cases. Run the wrapper only. The inner tests exercise migration rollbacks on disposable data.
+
+Chromium opens the built frontend and rejects optional cookies. The test checks the API response, reads the saved event directly from PostgreSQL, then verifies how the API handles identical and conflicting retries. This covers an anonymous write without external accounts. The mocked browser suite, separate consent audit job and authenticated Dev checks remain in place.
+
 ## Dev feature checks
 
 Every new or changed user-facing feature needs an automated Playwright check against the deployed Dev site, in the same PR as the feature.

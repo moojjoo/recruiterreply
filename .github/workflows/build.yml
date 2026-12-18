@@ -147,6 +147,15 @@ jobs:
       - name: Test backend
         run: dotnet test backend/RecruiterReply.slnx --configuration Release
 
+      - name: Test PostgreSQL and browser integration
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        run: |
+          npm ci
+          npm --prefix frontend run build
+          npx playwright install --with-deps chromium
+          bash scripts/ci/integration.sh
+
       # Production promotion generates this script; fail here first (#868).
       - name: Generate idempotent migration script
         working-directory: backend
