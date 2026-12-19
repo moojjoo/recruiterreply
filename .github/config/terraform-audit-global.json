@@ -24,8 +24,9 @@
       "dev": ["https://dev.recruiterreply.com/login"]
     },
     "cognito_bff_supported_identity_providers": {
-      "dev": ["COGNITO"]
+      "dev": ["COGNITO", "Google"]
     },
+    "cognito_bff_managed_login_branding_environments": ["dev"],
     "enable_private_environment_identity": true,
     "private_environment_identity_environments": ["dev"],
     "enable_private_edge_runtime_state": true,
@@ -36,6 +37,12 @@
     "private_environment_ses_source_arn": "arn:aws:ses:us-east-1:178522450316:identity/recruiterreply.com",
     "private_environment_cognito_domain_prefixes": {
       "dev": "recruiterreply-dev-178522450316"
+    },
+    "private_environment_application_managed_login_domains": {
+      "dev": "app-auth-dev.recruiterreply.com"
+    },
+    "private_environment_application_managed_login_certificate_arns": {
+      "dev": "arn:aws:acm:us-east-1:178522450316:certificate/61c56203-0248-43d7-a408-7c1a3fa6ee3c"
     },
     "enable_private_dev_distribution": true,
     "enable_private_dev_api_routing": true

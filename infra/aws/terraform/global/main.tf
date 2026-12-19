@@ -127,6 +127,12 @@ module "frontend" {
     dev  = "E2JWU1TLDA6YRS"
     prod = "EHWW9BKSSF64L"
   }
+  # RR-939: preserve the live Production certificate (apex and www, in use and
+  # renewal-eligible) and its www/SPA router, both created outside this module on
+  # 2026-12-15. The module-managed certificate and spa_router stay managed but
+  # unattached until a reviewed consolidation retires the duplicates.
+  prod_viewer_certificate_arn      = var.prod_viewer_certificate_arn
+  prod_viewer_request_function_arn = "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:function/recruiterreply-prod-route53-router"
   enable_private_dev_distribution  = var.enable_private_dev_distribution
   enable_private_test_distribution = var.enable_private_test_distribution
   enable_private_test_api_routing  = var.enable_private_test_api_routing

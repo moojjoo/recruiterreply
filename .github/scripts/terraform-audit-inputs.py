@@ -57,7 +57,17 @@ def describe(function_name):
     return json.loads(result.stdout)
 
 
-def prepare(manifest, output, get_metadata=describe, get_bytes=download, package_paths=None):
+def prod_certificate():
+    result = subprocess.run(
+        ["aws", "cloudfront", "get-distribution", "--id", "EHWW9BKSSF64L",
+         "--query", "Distribution.DistributionConfig.ViewerCertificate.ACMCertificateArn", "--output", "text"],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    return result.stdout.strip()
+
+
+def prepare(manifest, output, get_metadata=describe, get_bytes=download, package_paths=None,
+            get_certificate=prod_certificate):
     if set(manifest) != {"variables", "packages"} or set(manifest["packages"]) != {"dev"}:
         raise ValueError("Invalid audit manifest")
     variables = dict(manifest["variables"])
@@ -90,6 +100,7 @@ def prepare(manifest, output, get_metadata=describe, get_bytes=download, package
             handle.write(data)
         package_paths[env].symlink_to(path)
         paths[env] = str(package_paths[env])
+    variables["prod_viewer_certificate_arn"] = get_certificate()
     variables["private_edge_package_files"] = paths
     destination = output / "global.tfvars.json"
     with destination.open("x") as handle:

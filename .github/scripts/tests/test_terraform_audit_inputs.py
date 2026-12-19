@@ -37,11 +37,25 @@ class AuditInputsTests(unittest.TestCase):
         self.download = Mock(return_value=self.payload)
 
     def prepare(self):
-        return AUDIT.prepare(self.manifest, self.output, self.metadata, self.download, self.package_paths)
+        return AUDIT.prepare(self.manifest, self.output, self.metadata, self.download, self.package_paths, lambda: "reviewed-arn")
 
     def test_reviewed_manifest_preserves_bff_session_infrastructure(self):
         manifest = json.loads(REVIEWED_MANIFEST.read_text())
         self.assertIs(manifest["variables"].get("create_bff_session_infrastructure"), True)
+
+    def test_reviewed_manifest_preserves_live_dev_managed_login_and_google(self):
+        # Omitting these planned deletion of the live Dev custom domain,
+        # branding and Google sign-in (#939); keys must match Terraform's check.
+        variables = json.loads(REVIEWED_MANIFEST.read_text())["variables"]
+        domains = variables["private_environment_application_managed_login_domains"]
+        self.assertEqual(domains, {"dev": "app-auth-dev.recruiterreply.com"})
+        self.assertEqual(set(variables["private_environment_application_managed_login_certificate_arns"]), set(domains))
+        self.assertRegex(variables["private_environment_application_managed_login_certificate_arns"]["dev"],
+                         r"^arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]+$")
+        self.assertEqual(set(variables["cognito_bff_managed_login_branding_environments"]), set(domains))
+        self.assertIn("dev", variables["application_identity_environments"])
+        self.assertEqual(variables["cognito_bff_supported_identity_providers"]["dev"], ["COGNITO", "Google"])
+        self.assertNotIn("application_passwordless_email_otp_environments", variables)
 
     def test_reviewed_manifest_pins_pass_allowlist_validation(self):
         manifest = json.loads(REVIEWED_MANIFEST.read_text())
@@ -58,6 +72,7 @@ class AuditInputsTests(unittest.TestCase):
     def test_verified_packages_produce_private_local_inputs_without_urls(self):
         destination = self.prepare()
         variables = json.loads(destination.read_text())
+        self.assertEqual(variables["prod_viewer_certificate_arn"], "reviewed-arn")
         self.assertTrue(variables["enable_private_environment_identity"])
         self.assertEqual(set(variables["private_edge_package_files"]), {"dev"})
         for path in variables["private_edge_package_files"].values():
