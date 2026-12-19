@@ -107,3 +107,93 @@ A merge of #831 cannot establish live state or remove these conflicts.
 6. On failure stop and preserve evidence. Separately review and authorize an
    attachment-only rollback to the recorded prior policy setting. Leave the
    policy resource intact. Verify TLS, headers, routing and health again.
+
+## Ownership decision record for #939 and #831
+
+**Hold both writers.** On 2026-12-19 at source revision `c59f604a`, a read-only
+comparison of managed resource type and ID found eight Production overlaps.
+The local file is a snapshot. Confirm its lineage, serial and freshness with
+the operator who last used that root before treating it as authoritative.
+The global S3 bucket has versioning enabled. A recovery rehearsal and explicit
+state-change approval are still required.
+
+| Local address in infra/aws/rout53 | Global address in infra/aws/terraform/global |
+| --- | --- |
+| `aws_cloudfront_distribution.prod_frontend[0]` | `module.frontend.aws_cloudfront_distribution.this["prod"]` |
+| `aws_cloudfront_origin_access_control.prod_frontend[0]` | `module.frontend.aws_cloudfront_origin_access_control.this["prod"]` |
+| `aws_route53_record.prod_frontend_cert_validation["recruiterreply.com"]` | `module.frontend.aws_route53_record.prod_frontend_cert_validation["recruiterreply.com"]` |
+| `aws_route53_record.prod_frontend_cert_validation["www.recruiterreply.com"]` | `module.frontend.aws_route53_record.prod_frontend_cert_validation["www.recruiterreply.com"]` |
+| `aws_s3_bucket.prod_frontend[0]` | `module.frontend.aws_s3_bucket.this["prod"]` |
+| `aws_s3_bucket_ownership_controls.prod_frontend[0]` | `module.frontend.aws_s3_bucket_ownership_controls.this["prod"]` |
+| `aws_s3_bucket_public_access_block.prod_frontend[0]` | `module.frontend.aws_s3_bucket_public_access_block.this["prod"]` |
+| `aws_s3_bucket_policy.prod_frontend[0]` | `module.frontend.aws_s3_bucket_policy.this["prod"]` |
+
+### Proposed disposition pending owner confirmation
+
+Use the versioned global backend as sole owner of these eight objects, consistent
+with the [root inventory](../infra/aws/terraform/README.md). Preserve all live
+objects. The DNS overlaps are ACM validation records. Compare each live CNAME
+name, type and value against the renewal requirements of **both** certificates
+before approving that choice. Stop if the global configuration would change or
+replace a record needed by the serving certificate. Review the separate www
+A and AAAA drift independently.
+
+The attached certificate and viewer-request router matched the local
+`aws_acm_certificate.prod_frontend[0]` and
+`aws_cloudfront_function.prod_frontend_router[0]`. Preserve these and the
+local certificate validation waiter, zone and Dev and Production API records.
+The global certificate and SPA router are different objects. Preserve them too.
+Do not retire the whole local root or toggle its distribution flag off. That
+flag also controls the live certificate and router. Keeping local ownership
+of the eight overlaps instead would require redesigning the global frontend
+and rechecking #930 against a different root.
+
+A read-only check against ACM and Route 53 confirmed that both certificates
+were issued and their validation CNAMEs matched live DNS. Only the serving
+certificate was renewal-eligible at the time of the check. Do not substitute
+the unattached global certificate.
+
+The global root also manages Dev resources. Storing its state in S3 does
+not establish a Production security boundary. Keep write permissions for
+this root out of the Dev deployment role. The long-term boundary should
+give a Production-controlled root sole authority over the public site,
+certificate, router and parent DNS zone, with Dev authority limited to its
+own resources and names. Move management separately from the host and
+PostgreSQL cutover. Check DNS, renewal, redirects and both API endpoints
+before withdrawing any existing management path.
+
+### Conditions for a separate ownership change
+
+1. Freeze applies and inventory every writer and workspace. Recheck identity
+   matches privately. Record the two state serials, lineages and global version
+   ID in the restricted operations log. Back up both snapshots encrypted with
+   restricted access. Verify checksums, readability and restoration in isolation.
+2. Prepare a separate reviewed patch that leaves the losing root with no
+   declarations capable of recreating the eight objects. Preserve references
+   to the zone, live router and certificate, DNS validation and dependent
+   outputs. Compare both full plans. Require no cloud changes for the handoff.
+3. Request explicit approval for the precise address list, winning root,
+   source revision, backup evidence, state-only handoff and recovery window.
+   Never delete or re-import an object already tracked by the winning state.
+4. After an approved handoff, confirm exactly one owner per object, no lost
+   dependencies, identical live routing and TLS, and healthy Dev and Production.
+   If any check fails, freeze both roots. Compare the last verified snapshots
+   with current serials and any intervening writes. Obtain separate recovery
+   approval before restoring affected bindings and matching configuration.
+   Never overwrite newer state blindly.
+
+### Why a resource split alone failed
+
+A disposable configuration based on `c59f604a` separated the public distribution
+from the private edge block and declared a move for the Production instance.
+Terraform 1.14.3 with AWS provider 6.60.0 rejected targeting only the new
+address and policy because the move source was excluded. Including both
+addresses and the policy still pulled in the protected Test function.
+
+The incomplete JSON contained one creation, two updates including Dev Lambda,
+five deletions, five drift entries, one changed output and 41 unknown checks.
+The distribution update also changed tags. The experiment was discarded.
+No state move, lock, apply or resource change occurred. Do not combine a
+resource move with #930. Resolve ownership and dependency changes in separately
+reviewed steps before regenerating the header-only plan. Keep the Test session
+key and alias under #831 protection throughout.
