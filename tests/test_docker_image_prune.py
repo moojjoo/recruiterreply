@@ -75,8 +75,8 @@ class RetentionTests(unittest.TestCase):
         ids = [f"{n:040x}" for n in range(1, 12)]
         policy = {"dev": ids[0:4], "test": ids[4:5], "prod": ids[5:6]}
         images = [self.image(n, [f"example/backend:{sha}"]) for n, sha in enumerate(ids, 1)]
-        images[6]["Created"] = "2026-11-26T00:00:00.000000001Z"  # At cutoff.
-        images[7]["Created"] = "2026-11-25T23:59:59Z"
+        images[6]["Created"] = "2026-12-10T00:00:00.000000001Z"  # Future timestamp.
+        images[7]["Created"] = "2026-12-09T23:59:59Z"
         images[8]["Created"] = "unknown"
         images[9]["RepoTags"].append("example/backend:rollback-manual")
         del images[10]["Created"]
@@ -94,7 +94,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_local_plan_digest_changes_when_image_ages_out(self):
         policy = {k: ["a" * 40] for k in ("dev", "test", "prod")}
-        image = {"Id": "sha256:1", "Created": "2026-11-26T00:00:00Z",
+        image = {"Id": "sha256:1", "Created": "2026-12-10T12:00:00Z",
                  "RepoTags": ["example/backend:" + "b" * 40]}
         def digest(day):
             _, pinned, retained, candidates = module.plan_with_policy(
@@ -181,30 +181,51 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(skipped[0]["reason"], "missing")
         self.assertEqual(failures, [])
 
-    def test_workflow_preview_is_locked_and_post_health_check(self):
+    def test_no_age_window_keeps_only_containers_and_release_floor(self):
+        self.assertEqual(module.LOCAL_RETENTION_DAYS, 0)
+        releases = [f"{n:040x}" for n in range(1, 5)]
+        policy = {"dev": releases, "test": ["e" * 40], "prod": ["f" * 40]}
+        now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        images = [{"Id": f"sha256:{n}", "Created": "2026-12-09T23:00:00Z",
+                   "RepoTags": ["example/backend:" + sha]} for n, sha in enumerate(releases + ["d" * 40])]
+        _, pinned, retained, candidates = module.plan_with_policy(
+            images, {images[4]["Id"]}, "example/backend", policy, now=now)
+        self.assertEqual(pinned, [images[4]])
+        self.assertCountEqual(retained, images[:3])
+        self.assertEqual(candidates, [images[3]])
+
+    @mock.patch.object(module.time, "sleep")
+    def test_lock_wait_retries_then_gives_up(self, _sleep):
+        with mock.patch.object(module.fcntl, "flock", side_effect=[BlockingIOError, None]):
+            self.assertTrue(module.acquire(None, 30))
+        with mock.patch.object(module.fcntl, "flock", side_effect=BlockingIOError), \
+             mock.patch.object(module.time, "monotonic", side_effect=[0, 10, 31]):
+            self.assertFalse(module.acquire(None, 30))
+
+    def test_workflow_applies_after_health_check_without_failing_the_deploy(self):
         root = SCRIPT.parents[1]
         workflow = (root / ".github/workflows/promote.yml").read_text()
         helper = (root / "scripts/push_ec2_env.sh").read_text()
         lock = "/tmp/recruiterreply-docker-deploy.lock"
         self.assertIn(lock, workflow)
         self.assertIn(lock, helper)
-        self.assertNotIn("docker image prune -f", workflow)
+        self.assertNotIn("docker image prune", workflow)
         self.assertLess(workflow.index("Backend health check failed"),
-                        workflow.index("- name: Preview backend image retention"))
-        self.assertIn('grep -q \'^SUMMARY .*"mode": "preview"\'', workflow)
+                        workflow.index("- name: Apply backend image retention"))
+        self.assertIn("bash .github/scripts/run-image-retention.sh apply false", workflow)
         self.assertIn("RETENTION_POLICY_B64:", workflow)
         self.assertIn("deployments: read", workflow)
-        self.assertEqual(workflow.count("python3 scripts/retention_evidence.py"), 1)
         self.assertNotIn("recruiterreply-image-prune --apply", workflow)
 
-    def test_manual_dispatch_can_only_preview_without_host_installation(self):
+    def test_scheduled_run_applies_from_main_and_dispatch_defaults_to_preview(self):
         workflow = (SCRIPT.parents[1] / ".github/workflows/image-retention.yml").read_text()
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
-        self.assertIn("actions: read", workflow)
-        self.assertIn("python3 scripts/retention_evidence.py", workflow)
-        for forbidden in ("--apply", "inputs.mode", "/usr/local/sbin/", "actions: write"):
+        self.assertIn("schedule:", workflow)
+        self.assertIn("default: preview", workflow)
+        self.assertIn("github.event_name == 'schedule' && 'apply' || inputs.mode", workflow)
+        self.assertIn('run-image-retention.sh "$MODE" true', workflow)
+        for forbidden in ("/usr/local/sbin/", "actions: write", "contents: write"):
             self.assertNotIn(forbidden, workflow)
-
 
 spec = importlib.util.spec_from_file_location("retention_evidence", SCRIPT.with_name("retention_evidence.py"))
 runner = importlib.util.module_from_spec(spec)
@@ -242,7 +263,7 @@ class DigestPreviewTests(unittest.TestCase):
 
     def test_protects_stopped_containers_ages_and_ambiguous_references(self):
         images = [self.image(4), self.image(5, Created="unknown"),
-                  self.image(6, Created="2026-12-04T00:00:00Z"),
+                  self.image(6, Created="2026-12-19T00:00:00Z"),
                   self.image(7, RepoTags=["postgres:16"]),
                   self.image(8, RepoTags=[self.repo + ":operator"]),
                   self.image(9, RepoDigests=self.image(4)["RepoDigests"])]
@@ -267,7 +288,7 @@ class DigestPreviewTests(unittest.TestCase):
         self.mapping["prod:" + "3" * 40] = "sha256:" + "b" * 64
         self.assertNotEqual(initial, fingerprint(image))
 
-    def test_manual_apply_is_rejected_for_digest_inventory(self):
+    def test_legacy_count_apply_is_rejected_for_digest_inventory(self):
         with mock.patch.object(sys, "argv", [str(SCRIPT), "--repo", self.repo, "--apply"]), \
              mock.patch.object(module, "inspect_images", return_value=[self.image(4)]), \
              mock.patch.object(module, "referenced_images", return_value=set()), \
@@ -275,6 +296,73 @@ class DigestPreviewTests(unittest.TestCase):
              mock.patch.object(module.fcntl, "flock"), mock.patch("builtins.open", mock.mock_open()):
             self.assertEqual(module.main(), 2)
             remove.assert_not_called()
+
+    def run_main(self, evidence, *extra):
+        policy_file = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        self.addCleanup(pathlib.Path(policy_file.name).unlink)
+        json.dump(self.policy, policy_file)
+        policy_file.close()
+        argv = [str(SCRIPT), "--repo", self.repo, "--policy-file", policy_file.name, *extra,
+                "--preview-evidence-b64", base64.b64encode(json.dumps(evidence).encode()).decode()]
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(module, "inspect_images", return_value=[self.image(4)]), \
+             mock.patch.object(module, "referenced_images", return_value=set()), \
+             mock.patch.object(module, "disk_metrics", return_value={"root_used_percent": 79}), \
+             mock.patch.object(module, "remove_candidates", return_value=(["ref"], [], [])) as remove, \
+             mock.patch.object(module, "LOCK", policy_file.name + ".lock"), \
+             mock.patch.object(module.fcntl, "flock"), mock.patch("sys.stdout", output):
+            self.addCleanup(pathlib.Path(policy_file.name + ".lock").unlink, missing_ok=True)
+            code = module.main()
+        summary = json.loads(next(line for line in output.getvalue().splitlines()
+                                  if line.startswith("SUMMARY ")).split(" ", 1)[1])
+        return code, summary, remove
+
+    def test_apply_removes_digest_candidates_with_complete_evidence(self):
+        code, summary, remove = self.run_main(self.evidence, "--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["mode"], "apply")
+        self.assertEqual(summary["removed_refs"], 1)
+        self.assertEqual([i["Id"] for i in remove.call_args.args[0]], [self.image(4)["Id"]])
+
+    def test_apply_with_incomplete_evidence_falls_back_to_preview(self):
+        code, summary, remove = self.run_main(dict(self.evidence, gaps=["expired"]), "--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["mode"], "preview")
+        self.assertEqual(summary["apply_refused"], "rollback evidence incomplete")
+        remove.assert_not_called()
+
+    def test_policy_apply_requires_evidence(self):
+        with tempfile.NamedTemporaryFile("w") as policy_file, \
+             mock.patch.object(sys, "argv", [str(SCRIPT), "--policy-file", policy_file.name, "--apply"]), \
+             mock.patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                module.main()
+
+    @mock.patch.object(module, "referenced_images", return_value=set())
+    @mock.patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", ""))
+    def test_digest_only_candidate_is_removed_by_exact_reference(self, run, _references):
+        image = self.image(4)
+        with mock.patch.object(module, "docker", return_value=json.dumps([image])):
+            removed, skipped, failures = module.remove_candidates([image], self.repo)
+        self.assertEqual(removed, image["RepoDigests"])
+        self.assertEqual((skipped, failures), ([], []))
+        run.assert_called_once_with(["docker", "image", "rm", image["RepoDigests"][0]],
+                                    text=True, capture_output=True)
+        changed = dict(image, RepoDigests=image["RepoDigests"] + [self.repo + "@sha256:" + "e" * 64])
+        run.reset_mock()
+        with mock.patch.object(module, "docker", return_value=json.dumps([changed])):
+            _, skipped, _ = module.remove_candidates([image], self.repo)
+        self.assertEqual(skipped[0]["reason"], "references_changed")
+        run.assert_not_called()
+
+    def test_apply_transport_waits_for_the_lock(self):
+        with mock.patch.object(runner, "resolve", return_value=self.evidence):
+            preview = runner.preview_commands(self.policy, self.repo)["commands"][-1]
+            apply = runner.preview_commands(self.policy, self.repo, apply=True)["commands"][-1]
+        self.assertNotIn("--apply", preview)
+        self.assertIn("--apply --lock-wait 600 --preview-evidence-b64", apply)
+        self.assertEqual(json.loads(base64.b64decode(apply.split()[-1])), self.evidence)
 
     def test_manifest_archive_and_origin_validation_including_legacy_run_url(self):
         sha = self.policy["prod"][0]
@@ -529,6 +617,63 @@ class DiskPilotTests(unittest.TestCase):
                 pilot.main()
             self.assertEqual(execute.call_count, 1)
 
+
+
+class RetentionRunnerScriptTests(unittest.TestCase):
+    """Run .github/scripts/run-image-retention.sh against fake aws and python3."""
+    root = SCRIPT.parents[1]
+
+    def run_script(self, mode, strict, status, summary):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = pathlib.Path(directory)
+            stdout = "SUMMARY " + json.dumps(summary) if summary else "no summary"
+            invocation = json.dumps({"Status": status, "StandardOutputContent": stdout,
+                                     "StandardErrorContent": ""})
+            (bin_dir / "invocation.json").write_text(invocation)
+            fakes = {
+                "python3": 'printf \'{"commands":["true"]}\'; printf %s "$*" > "$(dirname "$0")/python-args"',
+                "aws": f'case "$*" in *send-command*) echo cmd-1;; *"--query Status"*) echo {status};; '
+                       f'*) cat "$(dirname "$0")/invocation.json";; esac',
+                "sleep": "true",
+            }
+            for name, body in fakes.items():
+                path = bin_dir / name
+                path.write_text("#!/usr/bin/env bash\n" + body + "\n")
+                path.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "EC2_INSTANCE_ID": "i-1",
+                   "RETENTION_POLICY_B64": "e30=", "GH_TOKEN": "x"}
+            result = subprocess.run(
+                ["bash", str(self.root / ".github/scripts/run-image-retention.sh"), mode, strict, "repo"],
+                cwd=self.root, env=env, text=True, capture_output=True)
+            args = (bin_dir / "python-args").read_text()
+        return result, args
+
+    applied = {"mode": "apply", "removed_refs": 3, "candidate_images": 2,
+               "before": {"root_used_percent": 80}, "after": {"root_used_percent": 50}}
+    refused = {"mode": "preview", "apply_refused": "rollback evidence incomplete"}
+
+    def test_apply_reports_result_and_passes_apply_flag(self):
+        result, args = self.run_script("apply", "true", "Success", self.applied)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("--apply repo", args)
+        self.assertIn("Disk 80% -> 50%", result.stdout)
+
+    def test_refused_apply_fails_when_strict_and_warns_otherwise(self):
+        strict, _ = self.run_script("apply", "true", "Success", self.refused)
+        self.assertEqual(strict.returncode, 1)
+        self.assertIn("::error::Image retention removed nothing: rollback evidence incomplete", strict.stdout)
+        lenient, _ = self.run_script("apply", "false", "Success", self.refused)
+        self.assertEqual(lenient.returncode, 0)
+        self.assertIn("::warning::", lenient.stdout)
+
+    def test_failed_command_or_missing_summary_fails_when_strict(self):
+        failed, _ = self.run_script("apply", "true", "Failed", self.applied)
+        self.assertEqual(failed.returncode, 1)
+        missing, _ = self.run_script("preview", "true", "Success", None)
+        self.assertEqual(missing.returncode, 1)
+        preview, args = self.run_script("preview", "true", "Success", {"mode": "preview"})
+        self.assertEqual(preview.returncode, 0)
+        self.assertNotIn("--apply", args)
 
 if __name__ == "__main__":
     unittest.main()

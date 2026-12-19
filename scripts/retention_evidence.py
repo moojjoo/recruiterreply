@@ -103,8 +103,13 @@ def resolve(policy, repo, current=None):
     return evidence
 
 
-def preview_commands(policy, repo, current=None):
+APPLY_LOCK_WAIT_SECONDS = 600
+
+
+def preview_commands(policy, repo, current=None, apply=False):
+    """Build the SSM commands. apply=True removes only with complete evidence."""
     evidence = resolve(policy, repo, current)
+    mode = f"--apply --lock-wait {APPLY_LOCK_WAIT_SECONDS} " if apply else ""
 
     def encode(data):
         return base64.b64encode(data).decode("ascii")
@@ -118,11 +123,14 @@ def preview_commands(policy, repo, current=None):
         """trap 'rm -f -- "$POLICY"' EXIT""",
         f'printf %s {encode(json.dumps(policy).encode())} | base64 -d > "$POLICY"',
         f'printf %s {encode(gzip.compress(helper))} | base64 -d | gzip -d | '
-        f'python3 - --repo {repo} --policy-file "$POLICY" '
+        f'python3 - --repo {repo} --policy-file "$POLICY" {mode}'
         f'--preview-evidence-b64 {encode(json.dumps(evidence).encode())}',
     ]}
 
 
 if __name__ == "__main__":
     policy = json.loads(base64.b64decode(os.environ["RETENTION_POLICY_B64"], validate=True))
-    print(json.dumps(preview_commands(policy, sys.argv[1], tuple(sys.argv[2:]) or None)))
+    arguments = sys.argv[1:]
+    apply = arguments[:1] == ["--apply"]
+    arguments = arguments[1:] if apply else arguments
+    print(json.dumps(preview_commands(policy, arguments[0], tuple(arguments[1:]) or None, apply)))

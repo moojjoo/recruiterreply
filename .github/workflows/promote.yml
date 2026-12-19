@@ -861,7 +861,7 @@ jobs:
           echo "::add-mask::$token"
           DEV_SMOKE_OIDC_TOKEN="$token" node .github/scripts/private-dev-smoke.cjs --authenticated
 
-      - name: Preview backend image retention
+      - name: Apply backend image retention
         if: steps.idempotency.outputs.already_deployed != 'true'
         env:
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID || secrets.EC2_INSTANCE_ID || 'i-0dbe396e361ea6d56' }}
@@ -872,50 +872,13 @@ jobs:
           RETENTION_POLICY_B64: ${{ steps.retention-policy.outputs.policy_b64 }}
         run: |
           set -euo pipefail
-
-          if [[ -z "${EC2_INSTANCE_ID:-}" ]]; then
-            echo "::error::EC2_INSTANCE_ID variable is required"
-            exit 1
-          fi
-
+          # Runs only after the backend health check. The deploy already
+          # succeeded, so a refused or failed cleanup warns instead of failing;
+          # the daily EC2 Backend Image Retention run fails loudly instead.
           ECR_REGISTRY="${BACKEND_IMAGE%%/*}"
-          COMMANDS_JSON=$(python3 scripts/retention_evidence.py "$ECR_REGISTRY/recruiterreply-backend" \
-            "$CURRENT_ENVIRONMENT" "$CURRENT_SHA" "${BACKEND_IMAGE##*@}")
-
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "$EC2_INSTANCE_ID" \
-            --document-name "AWS-RunShellScript" \
-            --comment "Preview RecruiterReply backend image retention" \
-            --parameters "$COMMANDS_JSON" \
-            --query 'Command.CommandId' \
-            --output text)
-
-          if ! aws ssm wait command-executed \
-            --command-id "$COMMAND_ID" \
-            --instance-id "$EC2_INSTANCE_ID"; then
-            echo "::error::Image-retention preview command failed or timed out (command: $COMMAND_ID)"
-          fi
-
-          INVOCATION_JSON=$(aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID" \
-            --instance-id "$EC2_INSTANCE_ID")
-          INVOCATION_STATUS=$(jq -r '.Status' <<< "$INVOCATION_JSON")
-          STDOUT_CONTENT=$(jq -r '.StandardOutputContent' <<< "$INVOCATION_JSON")
-          STDERR_CONTENT=$(jq -r '.StandardErrorContent' <<< "$INVOCATION_JSON")
-
-          echo "$STDOUT_CONTENT"
-          if [[ -n "$STDERR_CONTENT" && "$STDERR_CONTENT" != "null" ]]; then
-            echo "$STDERR_CONTENT"
-          fi
-
-          if [[ "$INVOCATION_STATUS" != "Success" ]]; then
-            echo "::error::Image-retention preview failed with status $INVOCATION_STATUS (command: $COMMAND_ID)"
-            exit 1
-          fi
-          if ! grep -q '^SUMMARY .*"mode": "preview"' <<< "$STDOUT_CONTENT"; then
-            echo "::error::Image-retention preview did not emit its structured preview summary"
-            exit 1
-          fi
+          bash .github/scripts/run-image-retention.sh apply false \
+            "$ECR_REGISTRY/recruiterreply-backend" \
+            "$CURRENT_ENVIRONMENT" "$CURRENT_SHA" "${BACKEND_IMAGE##*@}"
 
       - name: Smoke test live frontend
         if: inputs.environment == 'prod' && steps.idempotency.outputs.already_deployed != 'true'

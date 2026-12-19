@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """RecruiterReply EC2 backend-image retention. Dry-run by default.
 
-Policy-based apply can require a preview digest to prevent stale approval.
+Policy-based apply removes digest references only with complete rollback
+evidence; otherwise it falls back to a preview. Apply can also require a
+preview digest to prevent stale approval.
 """
 import argparse
 import base64
@@ -13,11 +15,14 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 
 DEFAULT_REPO = "178522450316.dkr.ecr.us-east-1.amazonaws.com/recruiterreply-backend"
 LOCK = "/tmp/recruiterreply-docker-deploy.lock"
 POLICY_LIMITS = {"dev": 10, "test": 5, "prod": 4}
-LOCAL_RETENTION_DAYS = 14
+# No local age window: ECR holds release history and rollback pulls from it.
+# Images with unknown or future timestamps still stay (fail closed).
+LOCAL_RETENTION_DAYS = 0
 LOCAL_RELEASE_FLOOR = 3  # Current/in-flight release plus up to two fallbacks.
 FULL_SHA = re.compile(r"[a-f0-9]{40}")
 
@@ -159,7 +164,12 @@ def target_tags(image, repo):
 
 
 def remove_candidates(candidates, repo):
-    removed_tags = []
+    """Remove each candidate by its exact backend tags and digest references.
+
+    References are rechecked immediately before each removal. An image whose
+    tags, digests or container use changed since planning is skipped.
+    """
+    removed_refs = []
     skipped = []
     failures = []
     for image in candidates:
@@ -172,19 +182,32 @@ def remove_candidates(candidates, repo):
         except subprocess.CalledProcessError:
             skipped.append({"image": image_id, "reason": "missing"})
             continue
-        if set(current.get("RepoTags") or []) != set(image.get("RepoTags") or []):
-            skipped.append({"image": image_id, "reason": "tags_changed"})
+        if (set(current.get("RepoTags") or []) != set(image.get("RepoTags") or [])
+                or set(current.get("RepoDigests") or []) != set(image.get("RepoDigests") or [])):
+            skipped.append({"image": image_id, "reason": "references_changed"})
             continue
-        for tag in target_tags(current, repo):
+        for ref in target_tags(current, repo) + target_digests(current, repo):
             if image_id in referenced_images():
                 skipped.append({"image": image_id, "reason": "newly_referenced"})
                 break
-            result = subprocess.run(["docker", "image", "rm", tag], text=True, capture_output=True)
+            result = subprocess.run(["docker", "image", "rm", ref], text=True, capture_output=True)
             if result.returncode:
-                failures.append({"image": image_id, "tag": tag, "error": result.stderr.strip()})
+                failures.append({"image": image_id, "ref": ref, "error": result.stderr.strip()})
                 break
-            removed_tags.append(tag)
-    return removed_tags, skipped, failures
+            removed_refs.append(ref)
+    return removed_refs, skipped, failures
+
+
+def acquire(lock, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(5)
 
 
 def main():
@@ -195,22 +218,25 @@ def main():
     parser.add_argument("--preview-evidence-b64")
     parser.add_argument("--expected-plan-digest")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--lock-wait", type=int, default=0,
+                        help="seconds to wait for the shared deployment lock")
     args = parser.parse_args()
     if args.keep < 1 or not args.repo or ":" in args.repo:
         parser.error("--keep must be >= 1 and --repo must be an untagged repository")
+    if not 0 <= args.lock_wait <= 900:
+        parser.error("--lock-wait must be between 0 and 900 seconds")
     evidence = None
     if args.preview_evidence_b64 is not None:
-        if args.apply or not args.policy_file:
-            parser.error("digest evidence requires a policy and is preview-only")
+        if not args.policy_file:
+            parser.error("digest evidence requires a policy")
         evidence = json.loads(base64.b64decode(args.preview_evidence_b64, validate=True))
         if not isinstance(evidence, dict):
             parser.error("invalid evidence")
-    # File lock prevents concurrent invocations of this script. Deployers must
-    # also acquire this exact host-level lock before enabling unattended --apply.
+    if args.apply and args.policy_file and evidence is None:
+        parser.error("policy apply requires rollback evidence")
+    # Every Docker Compose mutation and every cleanup holds this host-level lock.
     with open(LOCK, "a+") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not acquire(lock, args.lock_wait):
             print("ERROR: deployment/cleanup lock busy; aborting", file=sys.stderr)
             return 2
         before = disk_metrics()
@@ -228,13 +254,21 @@ def main():
             backend, pinned, retained, candidates = plan(
                 images, referenced_images(), args.repo, args.keep)
         digest = plan_digest(args.repo, policy, pinned, retained, candidates, evidence)
-        if args.apply and any(target_digests(i, args.repo) for i in images):
-            print("ERROR: digest inventory is preview-only", file=sys.stderr)
+        # The legacy count-based plan only understands tags.
+        if args.apply and policy is None and any(target_digests(i, args.repo) for i in images):
+            print("ERROR: digest inventory requires the policy-based plan", file=sys.stderr)
             return 2
         if args.expected_plan_digest and args.expected_plan_digest != digest:
             print("ERROR: current cleanup plan does not match the approved preview digest",
                   file=sys.stderr)
             return 2
+        verified = evidence_complete(evidence, policy, args.repo) if policy else False
+        apply_refused = None
+        if args.apply and policy is not None and not verified:
+            # Never delete on partial evidence. Report a preview so the caller
+            # can tell the run removed nothing and why.
+            apply_refused = "rollback evidence incomplete"
+            args.apply = False
         print(f"Backend images: {len(backend)}")
         print(f"Protected container images: {len(pinned)}")
         print(f"Retained policy images: {len(retained)}")
@@ -249,7 +283,8 @@ def main():
             # Print the structured summary before optional detail so SSM output
             # limits cannot hide the safety result on a host with many images.
             print("SUMMARY", json.dumps({"mode": "preview", "repository": args.repo,
-                "rollback_verified": evidence_complete(evidence, policy, args.repo) if policy else False,
+                "apply_refused": apply_refused,
+                "rollback_verified": verified,
                 "rollback_evidence": evidence,
                 "digest_only": sum(not target_tags(i, args.repo) for i in backend),
                 "backend_images": len(backend), "protected_images": len(pinned),
@@ -260,13 +295,19 @@ def main():
                 print("CANDIDATE", image["Id"], *target_tags(image, args.repo),
                       *target_digests(image, args.repo))
             return 0
-        # Apply remains manual and re-checks references immediately before removal.
+        # Apply re-checks references immediately before each removal.
         removed, skipped, failures = remove_candidates(candidates, args.repo)
         after = disk_metrics()
+        # Keep the summary compact and first: SSM truncates long output.
         summary = {"mode": "apply", "repository": args.repo, "policy": policy,
-            "plan_digest": digest, "removed_tags": removed,
-            "skipped": skipped, "failures": failures, "before": before, "after": after}
+            "plan_digest": digest, "rollback_verified": verified,
+            "candidate_images": len(candidates), "removed_refs": len(removed),
+            "skipped": skipped, "failures": failures,
+            "before": {k: v for k, v in before.items() if k != "docker_system_df"},
+            "after": {k: v for k, v in after.items() if k != "docker_system_df"}}
         print("SUMMARY", json.dumps(summary, sort_keys=True))
+        for ref in removed:
+            print("REMOVED", ref)
         if failures:
             print(f"ERROR: {len(failures)} image removal(s) failed", file=sys.stderr)
             return 1
