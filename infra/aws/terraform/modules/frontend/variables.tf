@@ -110,3 +110,26 @@ variable "dev_api_origin_domain_name" {
   type        = string
   default     = "api-dev.recruiterreply.com"
 }
+
+# RR-939: pin the reviewed viewer configuration managed outside this module.
+variable "prod_viewer_certificate_arn" {
+  description = "Reviewed ACM certificate ARN required when managing Production."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.prod_viewer_certificate_arn == null || can(regex("^arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]{36}$", var.prod_viewer_certificate_arn))
+    error_message = "prod_viewer_certificate_arn must be an ACM certificate ARN in us-east-1."
+  }
+}
+
+variable "prod_viewer_request_function_arn" {
+  description = "CloudFront Function ARN for Production viewer requests; null uses the module-managed SPA router."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.prod_viewer_request_function_arn == null || can(regex("^arn:aws:cloudfront::[0-9]{12}:function/[A-Za-z0-9_-]+$", var.prod_viewer_request_function_arn))
+    error_message = "prod_viewer_request_function_arn must be a CloudFront Function ARN."
+  }
+}

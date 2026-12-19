@@ -100,18 +100,18 @@ resource "aws_iam_role_policy" "bff_runtime" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "BffSessionStore"
-        Effect   = "Allow"
-        Action   = ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem"]
+        Sid    = "BffSessionStore"
+        Effect = "Allow"
+        Action = ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem"]
         Resource = concat(
           var.bff_session_table_arn != null ? [var.bff_session_table_arn] : [],
           var.additional_bff_session_table_arns,
         )
       },
       {
-        Sid      = "BffSessionEnvelopeKeys"
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Sid    = "BffSessionEnvelopeKeys"
+        Effect = "Allow"
+        Action = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource = concat(
           var.bff_session_kms_key_arn != null ? [var.bff_session_kms_key_arn] : [],
           var.additional_bff_session_kms_key_arns,

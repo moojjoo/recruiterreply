@@ -70,7 +70,7 @@ locals {
         }
       }
       pageBackground = {
-        image = { enabled = true }
+        image     = { enabled = true }
         lightMode = { color = "f0f9ffff" }
         darkMode  = { color = "0b1220ff" }
       }
@@ -165,9 +165,9 @@ resource "aws_cognito_user_pool_client" "bff" {
 resource "aws_cognito_managed_login_branding" "bff" {
   count = var.enable_managed_login_branding ? 1 : 0
 
-  user_pool_id                = var.user_pool_id
-  client_id                   = aws_cognito_user_pool_client.bff.id
-  settings                    = local.managed_login_branding_settings
+  user_pool_id = var.user_pool_id
+  client_id    = aws_cognito_user_pool_client.bff.id
+  settings     = local.managed_login_branding_settings
 
   # The same compact mark is used in both display modes. It is sourced from
   # the checked-in application asset so branding changes remain reviewable.

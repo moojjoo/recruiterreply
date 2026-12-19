@@ -103,9 +103,9 @@ resource "aws_iam_role_policy" "github_actions_deploy" {
         ]
       },
       {
-        Sid      = "SsmCommandStatus"
-        Effect   = "Allow"
-        Action   = ["ssm:GetCommandInvocation"]
+        Sid    = "SsmCommandStatus"
+        Effect = "Allow"
+        Action = ["ssm:GetCommandInvocation"]
         # GetCommandInvocation does not support command-level resource scoping;
         # AWS evaluates this API against the account-level SSM resource ARN.
         Resource = "*"

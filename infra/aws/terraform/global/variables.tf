@@ -196,3 +196,14 @@ variable "cognito_bff_managed_login_branding_environments" {
     error_message = "Managed BFF login branding may target only Dev."
   }
 }
+
+variable "prod_viewer_certificate_arn" {
+  description = "Reviewed Production viewer certificate supplied privately by the audit input collector."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.prod_viewer_certificate_arn == null ? true : sha256(var.prod_viewer_certificate_arn) == "66a6137629b1aba4ce2042c8535b61f33be89b5a20ced6f9fb173e16cdb17968"
+    error_message = "Review Production viewer certificate ownership before changing the certificate."
+  }
+}

@@ -1,39 +1,66 @@
+data "aws_region" "current" {}
+
 locals {
   buckets = var.create_buckets ? var.frontend_bucket_names : {}
 
-  origin_bucket_names = {
-    for key, bucket in aws_s3_bucket.this :
-    key => bucket.id
-  }
-
+  # RR-939: derive per-environment values from the input map, not from
+  # aws_s3_bucket.this. Keying counts, for_each and data sources off the
+  # resource collection made every read wait for unrelated bucket changes
+  # (a pending Test deletion deferred the Route 53 zone lookup and forced
+  # certificate validation replacements) and pulled orphaned instances into
+  # targeted plans. The values are identical to the bucket attributes.
   origin_bucket_domains = {
-    for key, bucket in aws_s3_bucket.this :
-    key => bucket.bucket_regional_domain_name
+    for key, name in local.buckets :
+    key => "${name}.s3.${data.aws_region.current.region}.amazonaws.com"
   }
 
   origin_bucket_arns = {
-    for key, bucket in aws_s3_bucket.this :
-    key => bucket.arn
+    for key, name in local.buckets :
+    key => "arn:aws:s3:::${name}"
   }
 
   # prod's distribution predates the CachePolicyId API and still uses legacy ForwardedValues.
+  # Production values match the live distribution (RR-939 reconciliation).
   cloudfront_config = {
     dev = {
-      allowed_methods      = ["HEAD", "GET"]
-      use_forwarded_values = false
-      comment              = "dev frontend recruiterreply.com"
+      allowed_methods       = ["HEAD", "GET"]
+      use_forwarded_values  = false
+      comment               = "dev frontend recruiterreply.com"
+      error_caching_min_ttl = 10
     }
     test = {
-      allowed_methods      = ["HEAD", "GET"]
-      use_forwarded_values = false
-      comment              = "test frontend recruiterreply.com"
+      allowed_methods       = ["HEAD", "GET"]
+      use_forwarded_values  = false
+      comment               = "test frontend recruiterreply.com"
+      error_caching_min_ttl = 10
     }
     prod = {
-      allowed_methods      = ["HEAD", "GET", "OPTIONS"]
-      use_forwarded_values = true
-      comment              = "prod frontend recruiterreply.com"
+      allowed_methods       = ["HEAD", "GET", "OPTIONS"]
+      use_forwarded_values  = true
+      comment               = "recruiterreply production frontend"
+      error_caching_min_ttl = 60
     }
   }
+
+  # Production keeps the origin ID and origin access control identity it was
+  # created with; renaming either would rewrite the live distribution.
+  origin_ids = {
+    for key, name in local.buckets :
+    key => key == "prod" ? "prod-frontend-s3-origin" : "${name}-origin"
+  }
+
+  origin_access_controls = {
+    for key, name in local.buckets :
+    key => key == "prod" ? {
+      name        = "recruiterreply-prod-oac"
+      description = "OAC for recruiterreply production frontend bucket"
+      } : {
+      name        = "oac-${name}"
+      description = "OAC for ${name}"
+    }
+  }
+
+  manages_prod = contains(keys(local.buckets), "prod")
 }
 
 resource "aws_s3_bucket" "this" {
@@ -90,10 +117,10 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
 }
 
 resource "aws_cloudfront_origin_access_control" "this" {
-  for_each = aws_s3_bucket.this
+  for_each = local.origin_access_controls
 
-  name                              = "oac-${each.value.id}"
-  description                       = "OAC for ${each.value.id}"
+  name                              = each.value.name
+  description                       = each.value.description
   signing_protocol                  = "sigv4"
   signing_behavior                  = "always"
   origin_access_control_origin_type = "s3"
@@ -102,13 +129,13 @@ resource "aws_cloudfront_origin_access_control" "this" {
 # Production www support requires a certificate that covers both hostnames.
 # Applying this remains a separately approved production infrastructure action.
 data "aws_route53_zone" "prod" {
-  count        = contains(keys(aws_s3_bucket.this), "prod") ? 1 : 0
+  count        = local.manages_prod ? 1 : 0
   name         = "recruiterreply.com."
   private_zone = false
 }
 
 resource "aws_acm_certificate" "prod_frontend" {
-  count = contains(keys(aws_s3_bucket.this), "prod") ? 1 : 0
+  count = local.manages_prod ? 1 : 0
 
   domain_name               = var.cloudfront_aliases["prod"]
   subject_alternative_names = [var.prod_www_alias]
@@ -120,7 +147,7 @@ resource "aws_acm_certificate" "prod_frontend" {
 }
 
 resource "aws_route53_record" "prod_frontend_cert_validation" {
-  for_each = contains(keys(aws_s3_bucket.this), "prod") ? {
+  for_each = local.manages_prod ? {
     for option in aws_acm_certificate.prod_frontend[0].domain_validation_options : option.domain_name => {
       name   = option.resource_record_name
       record = option.resource_record_value
@@ -137,7 +164,7 @@ resource "aws_route53_record" "prod_frontend_cert_validation" {
 }
 
 resource "aws_acm_certificate_validation" "prod_frontend" {
-  count = contains(keys(aws_s3_bucket.this), "prod") ? 1 : 0
+  count = local.manages_prod ? 1 : 0
 
   certificate_arn         = aws_acm_certificate.prod_frontend[0].arn
   validation_record_fqdns = [for record in aws_route53_record.prod_frontend_cert_validation : record.fqdn]
@@ -146,7 +173,7 @@ resource "aws_acm_certificate_validation" "prod_frontend" {
 # Route known SPA paths before S3 is queried and leave unknown paths to the
 # origin error mapping so they become real 404 responses instead of soft 404s.
 resource "aws_cloudfront_function" "spa_router" {
-  for_each = aws_s3_bucket.this
+  for_each = local.buckets
   name     = "recruiterreply-${each.key}-spa-router"
   runtime  = "cloudfront-js-2.0"
   comment  = "Route known ${each.key} SPA paths and legacy SEO redirects"
@@ -206,7 +233,7 @@ resource "aws_cloudfront_function" "spa_router" {
 # Dev/Test use the CloudFront Free plan, which does not support custom response
 # headers policies. Keep robots.txt restrictive and verify live responses.
 resource "aws_cloudfront_function" "noindex" {
-  for_each = { for key, bucket in aws_s3_bucket.this : key => bucket if contains(["dev", "test"], key) }
+  for_each = { for key, name in local.buckets : key => name if contains(["dev", "test"], key) }
   name     = "recruiterreply-${each.key}-noindex"
   runtime  = "cloudfront-js-2.0"
   comment  = "Prevent indexing of ${each.key} environment"
@@ -224,7 +251,7 @@ resource "aws_cloudfront_function" "noindex" {
 # framing or referrer headers. Applied to the public Production site only;
 # private Dev/Test responses keep their edge-function headers.
 resource "aws_cloudfront_response_headers_policy" "prod_security" {
-  count   = contains(keys(aws_s3_bucket.this), "prod") ? 1 : 0
+  count   = local.manages_prod ? 1 : 0
   name    = "recruiterreply-prod-security-headers"
   comment = "Security headers for the public Production site"
 
@@ -251,7 +278,14 @@ resource "aws_cloudfront_response_headers_policy" "prod_security" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
-  for_each = aws_s3_bucket.this
+  for_each = local.buckets
+
+  lifecycle {
+    precondition {
+      condition     = each.key != "prod" || var.prod_viewer_certificate_arn != null
+      error_message = "Supply the reviewed Production viewer certificate through the private audit inputs."
+    }
+  }
 
   comment = local.cloudfront_config[each.key].comment
   # Emergency lockdown #356: nonproduction distributions stay disabled until the
@@ -280,7 +314,7 @@ resource "aws_cloudfront_distribution" "this" {
 
   origin {
     domain_name              = local.origin_bucket_domains[each.key]
-    origin_id                = "${local.origin_bucket_names[each.key]}-origin"
+    origin_id                = local.origin_ids[each.key]
     origin_access_control_id = aws_cloudfront_origin_access_control.this[each.key].id
   }
 
@@ -342,7 +376,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    target_origin_id       = "${local.origin_bucket_names[each.key]}-origin"
+    target_origin_id       = local.origin_ids[each.key]
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = local.cloudfront_config[each.key].allowed_methods
     cached_methods         = ["HEAD", "GET"]
@@ -350,8 +384,9 @@ resource "aws_cloudfront_distribution" "this" {
     dynamic "function_association" {
       for_each = !(var.enable_private_edge_associations && contains(var.private_edge_association_environments, each.key)) ? [1] : []
       content {
-        event_type   = "viewer-request"
-        function_arn = aws_cloudfront_function.spa_router[each.key].arn
+        event_type = "viewer-request"
+        # Production keeps its live router until the duplicate is retired (RR-939).
+        function_arn = each.key == "prod" && var.prod_viewer_request_function_arn != null ? var.prod_viewer_request_function_arn : aws_cloudfront_function.spa_router[each.key].arn
       }
     }
     dynamic "function_association" {
@@ -393,7 +428,7 @@ resource "aws_cloudfront_distribution" "this" {
       error_code            = custom_error_response.value
       response_code         = 404
       response_page_path    = "/404/index.html"
-      error_caching_min_ttl = 10
+      error_caching_min_ttl = local.cloudfront_config[each.key].error_caching_min_ttl
     }
   }
 
@@ -404,14 +439,14 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   viewer_certificate {
-    acm_certificate_arn      = each.key == "prod" ? aws_acm_certificate_validation.prod_frontend[0].certificate_arn : var.cloudfront_acm_certificate_arns[each.key]
+    acm_certificate_arn      = each.key == "prod" ? var.prod_viewer_certificate_arn : var.cloudfront_acm_certificate_arns[each.key]
     ssl_support_method       = "sni-only"
     minimum_protocol_version = "TLSv1.2_2021"
   }
 }
 
 resource "aws_route53_record" "prod_www" {
-  for_each = contains(keys(aws_cloudfront_distribution.this), "prod") ? toset(["A", "AAAA"]) : toset([])
+  for_each = local.manages_prod ? toset(["A", "AAAA"]) : toset([])
 
   zone_id = data.aws_route53_zone.prod[0].zone_id
   name    = var.prod_www_alias
@@ -425,10 +460,12 @@ resource "aws_route53_record" "prod_www" {
 }
 
 data "aws_iam_policy_document" "cloudfront_read" {
-  for_each = aws_s3_bucket.this
+  for_each = local.buckets
 
   statement {
-    sid       = "AllowCloudFrontServicePrincipal"
+    # Production matches its live policy statement (RR-939); StringEquals on
+    # the exact distribution ARN is at least as strict as ArnLike.
+    sid       = each.key == "prod" ? "AllowCloudFrontServicePrincipalReadOnly" : "AllowCloudFrontServicePrincipal"
     effect    = "Allow"
     actions   = ["s3:GetObject"]
     resources = ["${local.origin_bucket_arns[each.key]}/*"]
@@ -439,7 +476,7 @@ data "aws_iam_policy_document" "cloudfront_read" {
     }
 
     condition {
-      test     = "ArnLike"
+      test     = each.key == "prod" ? "StringEquals" : "ArnLike"
       variable = "AWS:SourceArn"
       # Use the existing ID to avoid a deferred policy read whenever the
       # distribution is updated in place for unrelated cache/header changes.
@@ -449,9 +486,9 @@ data "aws_iam_policy_document" "cloudfront_read" {
 }
 
 resource "aws_s3_bucket_policy" "this" {
-  for_each = aws_s3_bucket.this
+  for_each = local.buckets
 
-  bucket = local.origin_bucket_names[each.key]
+  bucket = aws_s3_bucket.this[each.key].id
   policy = data.aws_iam_policy_document.cloudfront_read[each.key].json
 }
 
