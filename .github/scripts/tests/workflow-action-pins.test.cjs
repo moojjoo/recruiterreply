@@ -29,7 +29,7 @@ test('only reviewed isolated Dev callers use same-repository workflow pins', () 
   ]);
   expected.unshift([
     'isolated-dev-recovery-rehearsal.yml',
-    `${workflowPrefix}isolated-dev-recovery-writer.yml@f9c4e4d0b1cccf585d6473714521bd67bbff658c`,
+    `${workflowPrefix}isolated-dev-recovery-writer.yml@9c9297ffb967ed450a2000c9fca771254cdabc7f`,
   ]);
   assert.deepEqual(actual, expected);
 });
