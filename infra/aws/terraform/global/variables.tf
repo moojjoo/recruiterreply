@@ -86,9 +86,9 @@ variable "create_bff_session_infrastructure" {
 }
 
 variable "bff_session_environments" {
-  description = "Environments for the BFF session infrastructure when explicitly enabled."
+  description = "Environments for the BFF session infrastructure when explicitly enabled. Default to Dev and Production during Test retirement (#831)."
   type        = set(string)
-  default     = ["dev", "test", "prod"]
+  default     = ["dev", "prod"]
 }
 
 variable "enable_cognito_bff" {
