@@ -1,9 +1,30 @@
+locals {
+  key_environments = var.retain_test_key ? setunion(var.environments, toset(["test"])) : var.environments
+}
+
+# Independent lookup of the existing binding. A missing alias must block the plan.
+data "aws_kms_alias" "retained_test" {
+  count = var.retain_test_key ? 1 : 0
+  name  = "alias/${var.app_name}-test-bff-sessions"
+}
+
 resource "aws_kms_key" "sessions" {
-  for_each = var.environments
+  for_each = local.key_environments
 
   description             = "${var.app_name} ${each.key} BFF session encryption"
   deletion_window_in_days = 30
   enable_key_rotation     = true
+
+  lifecycle {
+    prevent_destroy = true
+
+    postcondition {
+      condition = each.key == "test" && var.retain_test_key ? (
+        self.arn == data.aws_kms_alias.retained_test[0].target_key_arn
+      ) : true
+      error_message = "Stop and reconcile the retained Test session key with its existing alias."
+    }
+  }
 
   tags = merge(var.tags, {
     Application = var.app_name
@@ -13,10 +34,14 @@ resource "aws_kms_key" "sessions" {
 }
 
 resource "aws_kms_alias" "sessions" {
-  for_each = var.environments
+  for_each = local.key_environments
 
   name          = "alias/${var.app_name}-${each.key}-bff-sessions"
   target_key_id = aws_kms_key.sessions[each.key].key_id
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_dynamodb_table" "sessions" {
