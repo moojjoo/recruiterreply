@@ -6,6 +6,7 @@ No public version has been published yet.
 
 ## Unreleased
 
+- Fixed a billing issue where a delayed Checkout notification could switch an upgraded account back to its previous plan.
 - The footer shows the deployed version so you can include it in support requests.
 - RecruiterReply-branded colors, logos and light/dark backgrounds now apply to the Dev Cognito hosted sign-in and password-reset pages.
 - You can now sign in to the same account with both email and Google. Add or replace a sign-in method from Profile; you sign in with it and confirm before it is linked, and replacing Google keeps email sign-in working.

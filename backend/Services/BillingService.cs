@@ -503,18 +503,52 @@ public class BillingService : IBillingService
             return;
         }
 
-        var tier = session.Metadata is not null && session.Metadata.TryGetValue("tier", out var configuredTier)
-            ? configuredTier
-            : PlanTiers.Professional;
+        // A signed Checkout session describes the original purchase, not necessarily today's subscription.
+        if (string.IsNullOrWhiteSpace(session.CustomerId)
+            || (!string.IsNullOrWhiteSpace(user.StripeCustomerId) && user.StripeCustomerId != session.CustomerId)
+            || (!string.IsNullOrWhiteSpace(user.StripeSubscriptionId) && user.StripeSubscriptionId != session.SubscriptionId))
+        {
+            _logger.LogWarning("Ignored a Stripe checkout with mismatched billing references");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(user.StripeCustomerId)
+            && await _userRepository.GetByStripeCustomerIdAsync(session.CustomerId, cancellationToken) is { } owner
+            && owner.Id != user.Id)
+        {
+            _logger.LogWarning("Ignored a Stripe checkout for a different account");
+            return;
+        }
 
         Subscription? subscription = null;
         if (!string.IsNullOrWhiteSpace(session.SubscriptionId))
         {
             subscription = await GetCurrentSubscriptionAsync(session.SubscriptionId, cancellationToken);
+            if (subscription.Id != session.SubscriptionId || subscription.CustomerId != session.CustomerId)
+            {
+                _logger.LogWarning("Ignored a Stripe checkout that does not match its current subscription");
+                return;
+            }
             if (IsEnded(subscription))
             {
                 // A late or resent checkout event must not restore access after the subscription ended.
                 _logger.LogInformation("Ignored a Stripe checkout event for a subscription that already ended");
+                return;
+            }
+        }
+
+        var priceId = subscription?.Items?.Data?.FirstOrDefault()?.Price?.Id;
+        var tier = ResolveTierFromPriceId(priceId);
+        if (tier is null)
+        {
+            // Only a first Checkout without price data may use legacy metadata. Never override an
+            // existing entitlement or guess a plan for an unrecognized price.
+            if (!string.IsNullOrWhiteSpace(priceId) || user.SubscriptionTier != PlanTiers.Free
+                || !string.IsNullOrWhiteSpace(user.StripeSubscriptionId) || user.SubscriptionStatus is not null
+                || session.Metadata is null || !session.Metadata.TryGetValue("tier", out tier)
+                || tier is not (PlanTiers.Professional or PlanTiers.RecruiterPro))
+            {
+                _logger.LogWarning("Ignored a Stripe checkout without a recognized current plan");
                 return;
             }
         }

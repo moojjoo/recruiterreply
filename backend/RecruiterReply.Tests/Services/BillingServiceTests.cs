@@ -476,7 +476,8 @@ public class BillingServiceTests
         }
         """;
 
-    private static Mock<IStripeClient> StripeReturningSubscription(string subscriptionId, string status)
+    private static Mock<IStripeClient> StripeReturningSubscription(string subscriptionId, string status,
+        string? priceId = "price_recruiterpro_test", string customerId = "cus_123")
     {
         var client = new Mock<IStripeClient>();
         client
@@ -485,8 +486,9 @@ public class BillingServiceTests
             .ReturnsAsync(new Subscription
             {
                 Id = subscriptionId,
+                CustomerId = customerId,
                 Status = status,
-                Items = new StripeList<SubscriptionItem> { Data = [new SubscriptionItem { Price = new Price { Id = "price_recruiterpro_test" } }] },
+                Items = new StripeList<SubscriptionItem> { Data = [new SubscriptionItem { Price = new Price { Id = priceId } }] },
             });
         return client;
     }
@@ -603,6 +605,109 @@ public class BillingServiceTests
         await SendAsync(CreateSut(), SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled"));
 
         Assert.Null(user.SubscriptionCancellationEventId);
+    }
+
+    private static string CheckoutEvent(Guid userId, string tier, string customerId = "cus_123", string? subscriptionId = "sub_123") => $$"""
+        {
+          "id": "evt_checkout", "object": "event", "request": null, "api_version": "2025-04-30.basil",
+          "type": "checkout.session.completed",
+          "data": { "object": { "id": "cs_1", "object": "checkout.session", "client_reference_id": "{{userId}}",
+            "customer": "{{customerId}}", "subscription": {{System.Text.Json.JsonSerializer.Serialize(subscriptionId)}},
+            "metadata": { "tier": "{{tier}}" } } }
+        }
+        """;
+
+    [Theory]
+    [InlineData("price_recruiterpro_test", PlanTiers.Professional, PlanTiers.RecruiterPro)]
+    [InlineData("price_recruiterpro_annual_test", PlanTiers.Professional, PlanTiers.RecruiterPro)]
+    [InlineData("price_professional_test", PlanTiers.RecruiterPro, PlanTiers.Professional)]
+    [InlineData("price_professional_annual_test", PlanTiers.RecruiterPro, PlanTiers.Professional)]
+    public async Task CheckoutReplay_UsesCurrentPriceInsteadOfStaleMetadata(string price, string staleTier, string currentTier)
+    {
+        var user = KnownCustomer(currentTier, "active", "sub_123");
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_123", "active", price).Object);
+        var payload = CheckoutEvent(user.Id, staleTier);
+
+        await SendAsync(sut, payload);
+        await SendAsync(sut, payload);
+
+        Assert.Equal(currentTier, user.SubscriptionTier);
+        Assert.Equal("sub_123", user.StripeSubscriptionId);
+    }
+
+    [Fact]
+    public async Task FirstCheckout_UsesMappedTrialPrice()
+    {
+        var user = KnownCustomer(PlanTiers.Free, null, null);
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_123", "trialing").Object);
+
+        await SendAsync(sut, CheckoutEvent(user.Id, PlanTiers.Professional));
+
+        Assert.Equal(PlanTiers.RecruiterPro, user.SubscriptionTier);
+        Assert.Equal("trialing", user.SubscriptionStatus);
+        Assert.Equal("sub_123", user.StripeSubscriptionId);
+    }
+
+    [Theory]
+    [InlineData("price_unknown", PlanTiers.Professional, PlanTiers.RecruiterPro)]
+    [InlineData("price_unknown", PlanTiers.RecruiterPro, PlanTiers.Professional)]
+    [InlineData(null, PlanTiers.RecruiterPro, PlanTiers.Professional)]
+    public async Task CheckoutReplay_UnmappedPricePreservesPlan(string? price, string tier, string metadata)
+    {
+        var user = KnownCustomer(tier, "active", "sub_123");
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_123", "active", price).Object);
+
+        await SendAsync(sut, CheckoutEvent(user.Id, metadata));
+
+        Assert.Equal(tier, user.SubscriptionTier);
+        _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("cus_other", "sub_123", "cus_other")]
+    [InlineData("cus_123", "sub_old", "cus_123")]
+    [InlineData("cus_123", null, "cus_123")]
+    [InlineData("cus_123", "sub_123", "cus_other")]
+    public async Task CheckoutReplay_MismatchedReferencesCannotReplaceSubscription(
+        string customer, string? subscription, string fetchedCustomer)
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var stripe = StripeReturningSubscription(subscription ?? "sub_123", "active", customerId: fetchedCustomer);
+
+        await SendAsync(CreateSut(stripeClient: stripe.Object), CheckoutEvent(user.Id, PlanTiers.RecruiterPro, customer, subscription));
+
+        Assert.Equal(PlanTiers.Professional, user.SubscriptionTier);
+        Assert.Equal("cus_123", user.StripeCustomerId);
+        Assert.Equal("sub_123", user.StripeSubscriptionId);
+        _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FirstCheckout_CannotClaimAnotherUsersCustomer()
+    {
+        var user = BuildUser();
+        _userRepository.Setup(r => r.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        _userRepository.Setup(r => r.GetByStripeCustomerIdAsync("cus_123", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildUser("cus_123"));
+
+        await SendAsync(CreateSut(), CheckoutEvent(user.Id, PlanTiers.Professional, subscriptionId: null));
+
+        Assert.Null(user.StripeCustomerId);
+        Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+        _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FirstCheckout_UnrecognizedPriceCannotGrantPaidPlan()
+    {
+        var user = KnownCustomer(PlanTiers.Free, null, null);
+        var sut = CreateSut(stripeClient: StripeReturningSubscription("sub_123", "trialing", "price_unknown").Object);
+
+        await SendAsync(sut, CheckoutEvent(user.Id, PlanTiers.RecruiterPro));
+
+        Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+        Assert.Null(user.StripeSubscriptionId);
+        _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -733,6 +838,7 @@ public class BillingServiceTests
             .ReturnsAsync(new Subscription
             {
                 Id = "sub_123",
+                CustomerId = "cus_existing",
                 Status = "trialing",
                 CancelAtPeriodEnd = true,
                 Items = new StripeList<SubscriptionItem>

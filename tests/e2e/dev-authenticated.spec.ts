@@ -1,3 +1,4 @@
+import type { UsageStatus } from '../../frontend/src/types/index';
 import { classifyFailure, devSmokeConfigured, expect, getFromApi, openDevPage, smokeEmail, submitToApi, test } from '../support/devSmoke';
 
 // Runs against the deployed Dev site after every Dev deployment (promote.yml).
@@ -117,6 +118,27 @@ test.describe('deployed Dev authenticated smoke', () => {
     await openDevPage(page, '/api/swagger/index.html');
     await expect(page.getByRole('heading', { name: /RecruiterReply/ }).first()).toBeVisible();
     expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(200);
+  });
+
+  // #951: check persisted entitlements without sending billing events to the smoke account.
+  test('profile shows the persisted plan and its comparison allowance', async ({ devPage: page }) => {
+    await openDevPage(page, '/dashboard');
+    const response = await getFromApi(page, '/api/billing/usage');
+    expect(response.status).toBe(200);
+    const { subscriptionTier, usage } = response.body as UsageStatus;
+    const plans = {
+      free: { label: 'Free', comparisons: 1 },
+      professional: { label: 'Professional', comparisons: 50 },
+      recruiter_pro: { label: 'Recruiter Pro', comparisons: 100 },
+    };
+    expect(Object.hasOwn(plans, subscriptionTier), 'Expected a recognized plan').toBe(true);
+    const plan = plans[subscriptionTier];
+    expect(usage.some(item => item.feature === 'compare' && item.limit === plan.comparisons),
+      'Comparison allowance does not match the stored plan').toBe(true);
+
+    await openDevPage(page, '/profile');
+    await expect(page.getByText('Current Plan', { exact: true })).toBeVisible();
+    await expect(page.getByText(plan.label, { exact: true })).toBeVisible();
   });
 
   // #712: the profile lists the sign-in methods linked to this one account.
