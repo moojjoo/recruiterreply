@@ -2,7 +2,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 6.0"
+      version = ">= 6.58"
     }
   }
 }
@@ -99,17 +99,17 @@ resource "aws_iam_role_policy" "edge" {
 }
 
 resource "aws_lambda_function" "edge" {
-  function_name    = "${var.name_prefix}-${var.environment}-private-edge"
-  description      = "Fail-closed ${var.environment} CloudFront authentication gateway"
-  filename         = var.package_file
-  source_code_hash = filebase64sha256(var.package_file)
-  role             = aws_iam_role.edge.arn
-  handler          = "index.handler"
-  runtime          = "nodejs24.x"
-  architectures    = ["x86_64"]
-  memory_size      = 128
-  timeout          = 5
-  publish          = true
+  function_name = "${var.name_prefix}-${var.environment}-private-edge"
+  description   = "Fail-closed ${var.environment} CloudFront authentication gateway"
+  filename      = var.package_file
+  code_sha256   = filebase64sha256(var.package_file)
+  role          = aws_iam_role.edge.arn
+  handler       = "index.handler"
+  runtime       = "nodejs24.x"
+  architectures = ["x86_64"]
+  memory_size   = 128
+  timeout       = 5
+  publish       = true
 
   depends_on = [aws_iam_role_policy.edge]
 
