@@ -81,23 +81,28 @@ jobs:
             const checkName = 'PR readiness policy';
             const actionsApp = 15368;
             const checkScope = pr => `readiness:${owner}/${repo}:${pr.number}:${pr.head.sha}`;
-            async function publishPolicyCheck(pr, result) {
+            async function publishPolicyCheck(pr, result, publishedId) {
               const summary = result.eligible
                 ? `Trusted readiness policy passed for current head \`${pr.head.sha}\` (${result.risk} risk).`
                 : result.reasons.map(reason => `- ${reason}`).join('\n');
-              const {data} = await github.rest.checks.listForRef({owner, repo, ref:pr.head.sha, check_name:checkName, per_page:100});
-              const existing = data.check_runs.find(check => check.name === checkName && check.app?.id === actionsApp && check.external_id === checkScope(pr));
               const input = {owner, repo, name:checkName, external_id:checkScope(pr), head_sha:pr.head.sha, status:'completed',
                 conclusion:result.eligible ? 'success' : 'failure', output:{title:checkName, summary}};
-              if (existing) await github.rest.checks.update({owner, repo, check_run_id:existing.id, ...input});
-              else await github.rest.checks.create(input);
+              // A failed observation must not require another list call to revoke success.
+              if (Number.isSafeInteger(publishedId)) {
+                return github.rest.checks.update({owner, repo, check_run_id:publishedId, ...input});
+              }
+              const {data} = await github.rest.checks.listForRef({owner, repo, ref:pr.head.sha, check_name:checkName, per_page:100});
+              const existing = data.check_runs.find(check => check.name === checkName && check.app?.id === actionsApp && check.external_id === checkScope(pr));
+              if (existing) return github.rest.checks.update({owner, repo, check_run_id:existing.id, ...input});
+              return github.rest.checks.create(input);
             }
             for (const pr of prs) {
               if (pr.base.ref !== 'main') continue;
               let {data: full} = await github.rest.pulls.get({owner, repo, pull_number: pr.number});
               if (full.state !== 'open' || full.base.ref !== 'main') continue;
+              let publishedId;
               async function block(reason) {
-                await publishPolicyCheck(full, {eligible:false, reasons:[reason]});
+                await publishPolicyCheck(full, {eligible:false, reasons:[reason]}, publishedId);
               }
               if (full.head.repo?.full_name !== owner + '/' + repo) {
                 await block('Fork or unavailable head repository. A maintainer must import reviewed changes on a repository branch.');
@@ -267,8 +272,46 @@ jobs:
                   continue;
                 }
               }
-              await publishPolicyCheck(full, result);
+              const publication = await publishPolicyCheck(full, result);
               if (risk === 'high' && !majorDependabotUpdate) {
+                // Check publication and GitHub's protected merge view can converge
+                // at different times. Never retry a rejected merge or relax a gate.
+                try {
+                  publishedId = publication.data.id;
+                  if (!Number.isSafeInteger(publishedId)) throw new Error('Missing published check ID');
+                  const attempts = 10;
+                  for (let attempt = 1; attempt <= attempts; attempt++) {
+                    const {data: latest} = await github.rest.pulls.get({owner, repo, pull_number:full.number});
+                    if (latest.state !== 'open' || latest.draft || latest.base.ref !== 'main' ||
+                        latest.head.sha !== full.head.sha || latest.body !== full.body) {
+                      throw new Error('PR changed during readiness propagation');
+                    }
+                    const {data: visible} = await github.rest.checks.listForRef({
+                      owner, repo, ref:full.head.sha, check_name:checkName, filter:'latest', per_page:100
+                    });
+                    const [check] = visible.check_runs;
+                    if (visible.total_count === 1 && check?.id === publishedId &&
+                        check.name === checkName && check.app?.id === actionsApp &&
+                        check.external_id === checkScope(full) && check.head_sha === full.head.sha &&
+                        check.status === 'completed' && check.conclusion === 'success' &&
+                        latest.mergeable === true && latest.mergeable_state === 'clean') break;
+                    if (attempt === attempts) throw new Error('Timed out waiting for protected readiness');
+                    await new Promise(resolve => setTimeout(resolve, 3000));
+                  }
+                  if (!trustedDependabotUpdate) {
+                    const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number:full.number, per_page:100});
+                    const grant = policy.validateOwnerAuthorization({
+                      comments, repository:`${owner}/${repo}`, issueNumber:linkedIssue,
+                      pullNumber:full.number, headSha:full.head.sha, ownerLogin
+                    });
+                    if (!grant.authorized) throw new Error('Owner authorization changed');
+                  }
+                } catch (error) {
+                  await block('Protected readiness could not be confirmed. Reevaluate before retrying.');
+                  core.warning(`PR #${full.number}: ${error.message}`);
+                  await reportStatus(full.number, 'Blocked', 'Recheck the current head, owner authorization and branch rules before reevaluation.');
+                  continue;
+                }
                 // GitHub's auto-merge mutation has no expected-head parameter. For
                 // owner-authorized high-risk changes, use the protected REST merge
                 // endpoint with an expected SHA so a concurrent push fails atomically.

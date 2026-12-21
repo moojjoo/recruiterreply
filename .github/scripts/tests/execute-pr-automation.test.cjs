@@ -97,7 +97,7 @@ test('closing links opt in through the shared tested helper, with the repository
 });
 
 // Exercise the actual trusted github-script step with offline API responses.
-async function evaluate({file = 'README.md', scope = true, fork = false, command, reject = false, count = 1, delayed = false, revoke = false, dispatchError = false, otherPr = false} = {}) {
+async function evaluate({file = 'README.md', scope = true, fork = false, command, reject = false, count = 1, delayed = false, revoke = false, dispatchError = false, otherPr = false, propagation = {}} = {}) {
   const owner = 'owner', repo = 'repo', sha = 'a'.repeat(40);
   const pr = {
     number: 920, state: 'open', draft: false, labels: [], changed_files: count,
@@ -120,6 +120,7 @@ async function evaluate({file = 'README.md', scope = true, fork = false, command
   const comments = [];
   const prior = {name: 'PR readiness policy', app: {id:15368}, external_id: 'readiness:owner/repo:' + (otherPr ? 919 : 920) + ':' + sha,
     head_sha: sha, started_at: new Date(Date.parse(created_at) + (delayed ? 1000 : -1000)).toISOString()};
+  let published, polls = 0;
   const github = {
     paginate: method => method(),
     graphql: async query => {
@@ -129,7 +130,9 @@ async function evaluate({file = 'README.md', scope = true, fork = false, command
     rest: {
       repos: {get: () => ({data: {owner: {login: owner}}})},
       pulls: {
-        list: () => [pr], get: () => ({data: pr}), listFiles: () => [{filename: file, status: 'modified'}],
+        list: () => [pr], get: () => ({data: {...pr, mergeable:true,
+          mergeable_state:polls < (propagation.delay || 0) ? 'blocked' : 'clean',
+          ...(published && propagation.pr)}}), listFiles: () => [{filename: file, status: 'modified'}],
         listReviews: () => ({data: []}),
         merge: input => {
           events.push('merge:' + input.sha);
@@ -139,19 +142,30 @@ async function evaluate({file = 'README.md', scope = true, fork = false, command
       },
       issues: {get: () => ({data: {}}), listComments: () => {
         const latest = [...comments];
-        if (revoke && comments.length) latest.push({user:{login:owner}, body:'/revoke-execute-dev 831', created_at:new Date().toISOString()});
+        if ((revoke || (published && propagation.revoke)) && comments.length) latest.push({user:{login:owner}, body:'/revoke-execute-dev 831', created_at:new Date().toISOString()});
         return latest;
       }, addLabels() {}, createComment: ({body}) => comments.push({user:{login:'github-actions[bot]'}, body})},
       checks: {
-        listForRef: input => ({data: {check_runs: command && input.check_name ? [prior] : checks}}),
+        listForRef: input => {
+          if (published && propagation.error) throw new Error('unavailable');
+          if (published && input.check_name && input.filter === 'latest') {
+            polls++;
+            if (propagation.missing) return {data:{total_count:0, check_runs:[]}};
+            return {data:{total_count:1, check_runs:[{...published, ...propagation.check}]}};
+          }
+          return {data: {check_runs: command && input.check_name ? [prior] : checks}};
+        },
         update: input => {
+          if (published) assert.equal(input.check_run_id, published.id);
           assert.equal(otherPr, false, 'must never reuse another PR check at the same SHA');
-          github.rest.checks.create(input);
+          return github.rest.checks.create(input);
         },
         create: input => {
           assert.equal(input.name, 'PR readiness policy');
           assert.equal(input.head_sha, sha);
           events.push(input.conclusion);
+          published = {...input, id:42, app:{id:15368}};
+          return {data:published};
         }
       },
       actions: {createWorkflowDispatch: input => {
@@ -161,9 +175,9 @@ async function evaluate({file = 'README.md', scope = true, fork = false, command
     }
   };
   const script = workflow.split('          script: |\n')[1].replace(/^            /gm, '');
-  const run = new Function('github', 'context', 'core', 'require', 'return (async () => {\n' + script + '\n})();');
+  const run = new Function('github', 'context', 'core', 'require', 'setTimeout', 'return (async () => {\n' + script + '\n})();');
   const localRequire = name => require(path.resolve(__dirname, '../../..', name));
-  await run(github, context, {notice() {}, warning() {}, error() { events.push('error'); }}, localRequire);
+  await run(github, context, {notice() {}, warning() {}, error() { events.push('error'); }}, localRequire, resolve => { events.push('wait'); resolve(); });
   return events;
 }
 
@@ -192,4 +206,20 @@ test('#920 with green CI needs its own authorization before protected merge', as
   assert.deepEqual(await evaluate({file, command}), ['success', merge, 'build.yml']);
   assert.deepEqual(await evaluate({file, command, dispatchError:true}), ['success', merge, 'error']);
   assert.deepEqual(await evaluate({file, command, reject:true}), ['success', merge, 'failure']);
+});
+
+test('protected merge waits for the scoped trusted check and clean merge state', async () => {
+  const request = {file: '.github/workflows/build.yml', command:'/execute-dev 831'};
+  assert.deepEqual(await evaluate({...request, propagation:{delay:2}}),
+    ['success','wait','wait','merge:' + 'a'.repeat(40),'build.yml']);
+  for (const propagation of [
+    {missing:true}, {delay:11}, {check:{app:{id:1}}}, {check:{id:77}},
+    {check:{external_id:'different'}}, {check:{head_sha:'b'.repeat(40)}},
+    {check:{conclusion:'failure'}}, {check:{status:'in_progress'}}
+  ]) {
+    assert.deepEqual(await evaluate({...request, propagation}), ['success', ...Array(9).fill('wait'), 'failure']);
+  }
+  for (const propagation of [{pr:{head:{sha:'b'.repeat(40)}}}, {pr:{draft:true}}, {error:true}, {revoke:true}]) {
+    assert.deepEqual(await evaluate({...request, propagation}), ['success','failure']);
+  }
 });
