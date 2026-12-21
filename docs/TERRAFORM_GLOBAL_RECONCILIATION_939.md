@@ -55,8 +55,25 @@ through `var.private_edge_function_arns`. The plan then also includes:
   package, but live already runs the current code, so the update only publishes
   an identical new version
 
-This change does not touch Test. #831 decides how Test is retired (state
-removal or a reviewed destroy) before #930.
+### December 21 follow-up on the edge package
+
+The private edge function now compares the reviewed ZIP to the digest Lambda
+reports through `code_sha256`. The earlier `source_code_hash` value was local
+provider bookkeeping. With the reviewed package already running, that stale
+value proposed a redundant version. The package collector, publisher,
+resource addresses and deletion protection remain unchanged. The global
+root locks AWS provider 6.60.0. Use the same lock for the mocked module tests.
+
+Before any live change, compare the verified ZIP digest with the deployed
+Lambda digest and review the full plan. A mismatch still proposes a code
+update. Stop the header rollout if any Lambda update or version change
+appears. Revert the configuration in a reviewed PR if the comparison is
+wrong. Never apply the earlier previews.
+
+Test resources remain protected pending #831. The December 21 Dev
+application pool repair under #960 restored the three settings in the
+historical drift table below. The follow-up preview showed no change to
+that pool. Unrelated drift and the ownership hold remain open.
 
 ### 4. Actual drift (owner decisions; not hidden in config)
 
