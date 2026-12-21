@@ -1,9 +1,10 @@
-"""Require the nine PostgreSQL regression cases by name, including when VSTest exits zero."""
+"""Require the PostgreSQL regression cases by name, including when VSTest exits zero."""
 import sys
 import xml.etree.ElementTree as ET
 
 REQUIRED = {
     "BillingWebhookPostgresTests.DuplicateAndConcurrentDeliveriesAreCountedOnce",
+    "StripeBillingLedgerPostgresTests.ReplayedUpdatePreservesRecoveryAndCannotOverwriteConcurrentCancellation",
     "StripeBillingLedgerPostgresTests.DuplicateConcurrentBackfilledAndOutOfOrderDeliveriesReconcileOnce",
     "StripeBillingLedgerPostgresTests.AiUsageIsRecordedWithPlanAndAggregatedByMonth",
     "StripeBillingLedgerPostgresTests.PaidInvoiceStoresTaxAndFillsStripeFeeOnRedelivery",

@@ -36,7 +36,7 @@ dotnet test backend/RecruiterReply.slnx -c Release
 bash scripts/ci/integration.sh
 ```
 
-With no database configuration the ordinary suite reports the nine database cases as skipped. The integration step reruns them against PostgreSQL and checks their individual TRX results. A missing case, skip, failure or database startup error fails verification. Update `scripts/ci/verify-postgres-tests.py` when renaming or adding required cases. Run the wrapper only. The inner tests exercise migration rollbacks on disposable data.
+With no database configuration the ordinary suite reports the PostgreSQL cases as skipped. The integration step reruns them against PostgreSQL and checks their individual TRX results. A missing case, skip, failure or database startup error fails verification. Update `scripts/ci/verify-postgres-tests.py` when renaming or adding required cases. Run the wrapper only. The inner tests exercise migration rollbacks on disposable data.
 
 Chromium opens the built frontend and rejects optional cookies. The test checks the API response, reads the saved event directly from PostgreSQL, then verifies how the API handles identical and conflicting retries. This covers an anonymous write without external accounts. The mocked browser suite, separate consent audit job and authenticated Dev checks remain in place.
 
