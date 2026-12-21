@@ -17,6 +17,26 @@ locals {
     Version = "2012-10-17"
     Statement = [
       {
+        Sid       = "FreezeAfterRescue"
+        Effect    = "Allow"
+        Action    = "s3:ListBucketVersions"
+        Resource  = "arn:aws:s3:::recruiterreply-dev-rescue-${local.account}"
+        Condition = { StringEquals = { "s3:prefix" = "pilot/incidents/" } }
+      },
+      {
+        Sid    = "WriteRescue"
+        Effect = "Allow"
+        Action = "s3:PutObject"
+        Resource = [
+          "arn:aws:s3:::recruiterreply-dev-rescue-${local.account}/pilot/incidents/*",
+          "arn:aws:s3:::recruiterreply-dev-rescue-${local.account}/pilot/probes/*"
+        ]
+        Condition = { StringEquals = {
+          "s3:x-amz-server-side-encryption" = "AES256"
+          "s3:if-none-match"                = "*"
+        } }
+      },
+      {
         Sid      = "DiscoverDefaultWorkspace"
         Effect   = "Allow"
         Action   = "s3:ListBucket"

@@ -61,8 +61,8 @@ A terminated hosted runner could lose all of its local files.
    on the approved execution path. Verify an authorized independent operator
    can find and validate the exact copy after the writer disappears. Prove
    handling of failures before any copy exists as well as during transfer.
-   The current [execution guard](../.github/scripts/isolated_dev.py) has no
-   such preservation path. The inspection role only reads existing versions.
+   The [execution guard](../.github/scripts/isolated_dev.py) now has an
+   offline-tested rescue path. Live durability remains unverified. The inspection role only reads existing versions.
 3. If a real write fails, freeze further writes, preserve evidence and
    reconcile inventory, ownership, locks and versions under the
    [recovery decisions](ISOLATED_DEV_CREATION.md#recovery-decisions).
