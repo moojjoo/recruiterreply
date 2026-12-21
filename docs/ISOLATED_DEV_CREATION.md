@@ -294,3 +294,43 @@ For every incident, document the last proven good point, residual charges,
 remaining risks, recovery owner and next approval. A populated prefix
 intentionally fails the first-creation review. Use a separately reviewed
 read-only reconciliation path for an existing deployment.
+
+## Emergency state preservation (#831)
+
+Activation remains blocked. Existing caller pins are unchanged. Before updating
+them, independently review the workflow, trust and IAM changes together. The
+older pinned workflow lacks the rescue setup and cannot satisfy the new guard.
+
+1. Separately approve and prepare a private, versioned bucket named
+   `recruiterreply-dev-rescue-178522450316` in us-east-2. Require TLS, public
+   access blocking, owner enforcement, write auditing and approved retention.
+   Allow conditional encrypted writes only under `pilot/probes/` and
+   `pilot/incidents/` and version listing only under the latter for the
+   provisioner. Grant version reads to an independent recovery operator.
+   Verify effective permissions on both prefixes independently.
+   A successful probe cannot prove incident access. Use an isolated replica
+   for the synthetic incident because any incident version freezes execution.
+   Verify denial of writer reads, overwrites and deletes. This PR creates
+   no bucket, role or key and grants no decryption access.
+2. Set protected environment variable `RR831_RESCUE_RECIPIENT` to a dedicated
+   age public recipient. Keep private keys offline with independent custody.
+   Compare the approval command's rescue fingerprint to the independently
+   verified SHA-256 of the recipient without a newline. Approval permits a
+   small encrypted probe write before final revalidation. Rehearse retrieval
+   and decryption of a synthetic incident after runner loss before enabling.
+3. On failure or interruption freeze dispatch immediately. Record the run ID, approved SHA
+   and audit events. An independent operator must locate
+   `pilot/incidents/<run>-<sha>.age`, verify the version, writer, encryption
+   and SHA-256 checksum against S3 and audit evidence. On an isolated host,
+   decrypt to protected memory, check run, SHA, prefix and backend against
+   the approved run, then base64-decode content. Validate lineage, serial,
+   resource inventory and any remote versions before planning reconciliation.
+   Never paste state into GitHub or automatically restore, retry or delete it.
+4. A confirmed upload removes the local emergency file and fails the job.
+   Incident versions or delete markers block later execution. A missing file,
+   force-killed runner, expired AWS session or failed transfer can leave no
+   durable copy. Keep the freeze even if the prefix appears empty. Inventory
+   resources independently and require separate recovery approval.
+
+Run `python3 -B .github/scripts/tests/test_isolated_dev.py -v` with age and
+age-keygen on PATH for the local synthetic round trip. S3 remains mocked.

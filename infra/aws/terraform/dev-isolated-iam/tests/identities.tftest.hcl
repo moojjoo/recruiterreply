@@ -14,6 +14,38 @@ run "separate_operators" {
     trusted_workflow_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
   assert {
+    condition = one([
+      for rule in jsondecode(aws_iam_role_policy.operator["provision"].policy).Statement :
+      rule if rule.Sid == "WriteRescue"
+      ]) == {
+      Sid    = "WriteRescue"
+      Effect = "Allow"
+      Action = "s3:PutObject"
+      Resource = [
+        "arn:aws:s3:::recruiterreply-dev-rescue-178522450316/pilot/incidents/*",
+        "arn:aws:s3:::recruiterreply-dev-rescue-178522450316/pilot/probes/*"
+      ]
+      Condition = { StringEquals = {
+        "s3:x-amz-server-side-encryption" = "AES256"
+        "s3:if-none-match"                = "*"
+      } }
+    }
+    error_message = "Allow only encrypted, conditional writes to both rescue prefixes."
+  }
+  assert {
+    condition = one([
+      for rule in jsondecode(aws_iam_role_policy.operator["provision"].policy).Statement :
+      rule if rule.Sid == "FreezeAfterRescue"
+      ]) == {
+      Sid       = "FreezeAfterRescue"
+      Effect    = "Allow"
+      Action    = "s3:ListBucketVersions"
+      Resource  = "arn:aws:s3:::recruiterreply-dev-rescue-178522450316"
+      Condition = { StringEquals = { "s3:prefix" = "pilot/incidents/" } }
+    }
+    error_message = "Limit rescue discovery to incident versions."
+  }
+  assert {
     condition = (
       toset(keys(aws_iam_role.operator)) == toset(["provision", "recover"]) &&
       alltrue([for name, role in aws_iam_role.operator :

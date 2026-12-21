@@ -1,6 +1,8 @@
 """RR-831 protected, single-use pilot creation and read-only state inspection."""
 
 import argparse
+import base64
+import stat
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -132,6 +134,51 @@ def approval(command, start):
     return decision(comments, command, start, time.time())
 
 
+RESCUE_BUCKET = f"recruiterreply-dev-rescue-{ACCOUNT}"
+RESCUE_PREFIX = "pilot/incidents/"
+
+
+def rescue_api(operation, *args):
+    return json.loads(run("aws", "s3api", operation, "--region", "us-east-2",
+                          "--bucket", RESCUE_BUCKET, "--expected-bucket-owner", ACCOUNT,
+                          "--output", "json", "--no-paginate", *args))
+
+
+def preserve(path, prefix):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size > 0,
+            "Unsafe or empty recovery file")
+    recipient = os.environ["RESCUE_RECIPIENT"]
+    envelope = json.dumps({
+        "run": os.environ["GITHUB_RUN_ID"], "sha": os.environ["EXPECTED_SHA"],
+        "backend": f"s3://{BUCKET}/{KEY}", "prefix": prefix,
+        "content": base64.b64encode(path.read_bytes()).decode(),
+    }).encode()
+    encrypted = run("age", "-r", recipient, stdin=envelope)
+    require(encrypted.startswith(b"age-encryption.org/v1\n"), "Encryption failed")
+    checksum = base64.b64encode(hashlib.sha256(encrypted).digest()).decode()
+    key = f"{prefix}{os.environ['GITHUB_RUN_ID']}-{os.environ['EXPECTED_SHA']}.age"
+    with tempfile.NamedTemporaryFile(dir="/dev/shm") as body:
+        body.write(encrypted)
+        body.flush()
+        receipt = rescue_api("put-object", "--key", key, "--body", body.name,
+                             "--if-none-match", "*", "--server-side-encryption", "AES256",
+                             "--checksum-sha256", checksum)
+    require(receipt.get("VersionId") and receipt["VersionId"] != "null"
+            and receipt.get("ServerSideEncryption") == "AES256"
+            and receipt.get("ChecksumSHA256") == checksum, "Unverified rescue write")
+
+
+def check_rescue(work):
+    require(not os.path.lexists(ROOT / "errored.tfstate"), "Existing local state. Freeze and reconcile.")
+    history = rescue_api("list-object-versions", "--prefix", RESCUE_PREFIX, "--max-keys", "1")
+    require(history.get("IsTruncated") is False and not history.get("Versions")
+            and not history.get("DeleteMarkers"), "Prior rescue incident. Freeze and reconcile.")
+    probe = work / "probe"
+    probe.write_bytes(b"RR-831 recovery readiness")
+    preserve(probe, "pilot/probes/")
+
+
 def create(work):
     unused()
     run("terraform", "init", "-input=false", "-migrate-state=false", "-lockfile=readonly",
@@ -149,18 +196,33 @@ def create(work):
     unused()
     sha = os.environ["EXPECTED_SHA"]
     checksum = digest(plan)
+    recipient = os.environ.get("RESCUE_RECIPIENT", "")
+    require(re.fullmatch("age1(?:[a-z0-9]{58}|pq1[a-z0-9]{1952})", recipient),
+            "Missing or invalid emergency age recipient")
+    fingerprint = hashlib.sha256(recipient.encode()).hexdigest()
     start = int(time.time())
     command = (f"/create-dev-pilot 831 {os.environ['GITHUB_RUN_ID']} {sha} {checksum} "
-               f"{ACCOUNT} us-east-1 {KEY} 21-creates USD19.58/month+usage expires={start + WINDOW}")
+               f"{ACCOUNT} us-east-1 {KEY} 21-creates USD19.58/month+usage rescue={fingerprint} expires={start + WINDOW}")
     print(evidence, "Review the plan scope and costs. Only the owner may approve on issue #831:",
           command, sep="\n", flush=True)
     while not approval(command, start):
         time.sleep(15)
+    check_rescue(work)
     preflight("provision")
     unused()
     require(approval(command, start) and digest(plan) == checksum, "Plan or approval changed")
     # No retries, no regenerated plan and no provisioner-selected CLI arguments.
-    run("terraform", "apply", "-input=false", "-lock=true", "-lock-timeout=0s", str(plan))
+    try:
+        run("terraform", "apply", "-input=false", "-lock=true", "-lock-timeout=0s", str(plan))
+    finally:
+        emergency = ROOT / "errored.tfstate"
+        if os.path.lexists(emergency):
+            try:
+                preserve(emergency, RESCUE_PREFIX)
+            except Exception:
+                raise RuntimeError("CRITICAL: Rescue unconfirmed. Freeze all runs and reconcile inventory.") from None
+            emergency.unlink()
+            raise RuntimeError("Emergency state preserved. Freeze all runs and reconcile inventory.") from None
     require(set(run("terraform", "state", "list").decode().splitlines()) == set(resources),
             "State addresses differ from the reviewed plan. Freeze and reconcile.")
     return f"Created pilot from approved plan {checksum}. Verify inventory before any further work."

@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +16,7 @@ SHA = "a" * 40
 DATE = "2026-01-01T00:00:00Z"
 NOW = pilot.timestamp(DATE)
 ENV = {
+    "RESCUE_RECIPIENT": "age1" + "a" * 58,
     "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": pilot.REPO, "GITHUB_RUN_ID": "123",
     "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": str(pilot.OWNER),
     "EXPECTED_SHA": SHA, "GITHUB_SHA": SHA, "ENABLED_SHA": SHA, "GITHUB_REF": "refs/heads/main",
@@ -26,6 +29,32 @@ def comment(body):
             "created_at": DATE, "updated_at": DATE}
 
 
+@unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"), "requires age tools")
+class EncryptionTests(unittest.TestCase):
+    def test_round_trip(self):
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
+            identity = Path(folder, "key")
+            subprocess.run(["age-keygen", "-o", identity], capture_output=True, check=True)
+            recipient = subprocess.check_output(["age-keygen", "-y", identity]).decode().strip()
+            source = Path(folder, "errored.tfstate")
+            source.write_bytes(b"synthetic emergency state")
+            captured = Path(folder, "capture")
+
+            def upload(operation, *args):
+                self.assertEqual(operation, "put-object")
+                captured.write_bytes(Path(args[args.index("--body") + 1]).read_bytes())
+                return dict(VersionId="1", ServerSideEncryption="AES256",
+                            ChecksumSHA256=args[args.index("--checksum-sha256") + 1])
+
+            with patch.dict(os.environ, ENV | {"RESCUE_RECIPIENT": recipient}), patch.object(
+                    pilot, "rescue_api", side_effect=upload):
+                pilot.preserve(source, pilot.RESCUE_PREFIX)
+            source.unlink()
+            record = json.loads(subprocess.check_output(["age", "-d", "-i", identity, captured]))
+            self.assertEqual(pilot.base64.b64decode(record["content"]), b"synthetic emergency state")
+            self.assertEqual(record["prefix"], pilot.RESCUE_PREFIX)
+
+
 class ExecutionTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, ENV, clear=True))
@@ -33,6 +62,11 @@ class ExecutionTests(unittest.TestCase):
         self.external = self.enterContext(patch.object(pilot, "run", side_effect=self.simulate))
         self.api = self.enterContext(patch.object(pilot, "github", side_effect=self.github))
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(pilot, "ROOT", self.work))
+        self.emergency = self.work / "errored.tfstate"
+        self.writes = []
+        self.receipt = {}
+        self.fail_execution = False
         self.review = dict(path=pilot.AUDIT, event="workflow_dispatch", head_branch="main",
                            head_sha=SHA, conclusion="success", run_attempt=1, created_at=DATE)
         self.job = dict(name="isolated-dev-pilot-plan", conclusion="success",
@@ -47,9 +81,31 @@ class ExecutionTests(unittest.TestCase):
                 "actions/runs/456/jobs": {"jobs": [self.job]}}[path]
 
     def simulate(self, cmd, action, *args, **options):
+        if cmd == "age":
+            self.assertEqual((action, *args), ("-r", ENV["RESCUE_RECIPIENT"]))
+            record = json.loads(options["stdin"])
+            self.assertEqual(record["backend"], f"s3://{pilot.BUCKET}/{pilot.KEY}")
+            self.assertEqual((record["run"], record["sha"]), ("123", SHA))
+            self.expected_content = pilot.base64.b64decode(record["content"])
+            return b"age-encryption.org/v1\nsynthetic"
         if cmd == "git":
             return SHA.encode()
         if cmd == "aws":
+            if args[0] == "put-object":
+                self.assertEqual(args[args.index("--bucket")+1], pilot.RESCUE_BUCKET)
+                self.assertEqual(args[args.index("--region")+1], "us-east-2")
+                self.assertEqual(args[args.index("--expected-bucket-owner")+1], pilot.ACCOUNT)
+                self.assertEqual(args[args.index("--if-none-match")+1], "*")
+                self.assertEqual(args[args.index("--server-side-encryption")+1], "AES256")
+                body = Path(args[args.index("--body")+1]).read_bytes()
+                checksum = pilot.base64.b64encode(pilot.hashlib.sha256(body).digest()).decode()
+                self.assertEqual(args[args.index("--checksum-sha256")+1], checksum)
+                self.assertEqual(body, b"age-encryption.org/v1\nsynthetic")
+                self.writes.append((args[args.index("--key")+1], self.expected_content))
+                if self.fail_execution == "upload" and len(self.writes) == 2:
+                    raise RuntimeError("private diagnostic")
+                return json.dumps(dict(VersionId="version", ServerSideEncryption="AES256",
+                                       ChecksumSHA256=checksum) | self.receipt)
             if args[0] == "list-objects-v2":
                 return json.dumps(self.current)
             if args[0] == "list-object-versions":
@@ -58,6 +114,10 @@ class ExecutionTests(unittest.TestCase):
                 Path(args[-1]).write_text(json.dumps(dict(version=4, serial=7, lineage="private", resources=[])))
                 return json.dumps({"VersionId": "abc123"})
         if cmd == "terraform":
+            if action == "apply" and self.fail_execution:
+                if self.fail_execution != "ordinary":
+                    self.emergency.write_bytes(b"private state")
+                raise RuntimeError("operation failed")
             if action == "plan":
                 self.assertIn("-lock=true", args)
                 self.assertIn("-var-file=pilot.tfvars", args)
@@ -79,6 +139,57 @@ class ExecutionTests(unittest.TestCase):
             self.assertIn(b"resource_changes", options["stdin"])
             return b"21 creates"
         self.fail(cmd)
+
+    @patch("builtins.print")
+    def test_emergency_state_is_saved_once_and_execution_stays_failed(self, output):
+        self.fail_execution = True
+        with patch.object(pilot, "approval", return_value=True), self.assertRaisesRegex(
+                RuntimeError, "Emergency state preserved"):
+            pilot.create(self.work)
+        self.assertEqual(self.writes, [(f"pilot/probes/123-{SHA}.age", b"RR-831 recovery readiness"),
+                                       (f"pilot/incidents/123-{SHA}.age", b"private state")])
+        self.assertFalse(self.emergency.exists())
+        self.assertNotIn("private", str(output.call_args_list))
+        self.assertEqual([c.args[1] for c in self.external.call_args_list if c.args[0] == "terraform"],
+                         ["init", "plan", "show", "apply"])
+
+    @patch("builtins.print")
+    def test_failed_rescue_retains_local_copy_and_suppresses_diagnostics(self, _):
+        self.fail_execution = "upload"
+        with patch.object(pilot, "approval", return_value=True), self.assertRaisesRegex(
+                RuntimeError, "CRITICAL") as error:
+            pilot.create(self.work)
+        self.assertTrue(error.exception.__suppress_context__)
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(self.emergency.read_bytes(), b"private state")
+
+    @patch("builtins.print")
+    def test_ordinary_failure_only_writes_probe(self, _):
+        self.fail_execution = "ordinary"
+        with patch.object(pilot, "approval", return_value=True), self.assertRaisesRegex(
+                RuntimeError, "operation failed"):
+            pilot.create(self.work)
+        self.assertEqual(len(self.writes), 1)
+
+    @patch("builtins.print")
+    def test_invalid_probe_blocks_execution(self, _):
+        for bad in [dict(VersionId="null"), dict(VersionId=""), dict(ChecksumSHA256="bad"),
+                    dict(ServerSideEncryption=None)]:
+            with patch.dict(self.receipt, bad), patch.object(pilot, "approval", return_value=True), self.assertRaisesRegex(
+                    RuntimeError, "Unverified"):
+                pilot.create(self.work)
+        self.assertFalse(any(c.args[:2] == ("terraform", "apply") for c in self.external.call_args_list))
+
+    def test_rescue_freeze_and_unsafe_files(self):
+        for bad in [dict(Versions=[{}]), dict(DeleteMarkers=[{}]), dict(IsTruncated=True)]:
+            with patch.dict(self.history, bad), self.assertRaisesRegex(RuntimeError, "Prior rescue"):
+                pilot.check_rescue(self.work)
+        self.emergency.symlink_to(self.work / "missing")
+        with self.assertRaisesRegex(RuntimeError, "Existing local"):
+            pilot.check_rescue(self.work)
+        with self.assertRaisesRegex(RuntimeError, "Unsafe"):
+            pilot.preserve(self.emergency, pilot.RESCUE_PREFIX)
+        self.assertFalse(self.writes)
 
     def test_dispatch_and_audit_evidence(self):
         pilot.preflight("provision")
