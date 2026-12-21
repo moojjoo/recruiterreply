@@ -8,8 +8,13 @@ on:
         required: true
         type: string
       confirmation:
-        description: Type ROLLBACK:<target_sha> to confirm this application-only rollback
+        description: Type ROLLBACK:<target_sha> or RECOVER:<failed_run_id>:<target_sha>
         required: true
+        type: string
+
+      failed_run_id:
+        description: Only for a partial Production promotion. Enter the failed Promote to Prod run ID.
+        required: false
         type: string
 
 permissions:
@@ -21,21 +26,44 @@ permissions:
 jobs:
   validate-target:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
     outputs:
       target_sha: ${{ steps.validate.outputs.target_sha }}
     steps:
+      - name: Load recovery verifier only from trusted main
+        if: inputs.failed_run_id != '' && github.repository == 'moojjoo/recruiterreply' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - name: Validate prior Production release target
         id: validate
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           TARGET_SHA: ${{ inputs.target_sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          FAILED_RUN_ID: ${{ inputs.failed_run_id }}
         with:
           script: |
             const targetSha = process.env.TARGET_SHA;
             const confirmation = process.env.CONFIRMATION;
             if (!/^[a-f0-9]{40}$/.test(targetSha)) {
               core.setFailed('target_sha must be a full lowercase commit SHA');
+              return;
+            }
+            const failedRunId = process.env.FAILED_RUN_ID;
+            if (failedRunId) {
+              if (context.ref !== 'refs/heads/main' || process.env.GITHUB_REPOSITORY !== 'moojjoo/recruiterreply') {
+                throw new Error('Recovery requires the trusted repository and main branch');
+              }
+              const {verifyRecovery} = require('./.github/scripts/verify-prod-recovery.cjs');
+              await verifyRecovery({github, context, failedRunId, targetSha, confirmation});
+              core.notice(`Verified partial Production promotion ${failedRunId}. Recovering ${targetSha}`);
+              core.setOutput('target_sha', targetSha);
               return;
             }
             if (confirmation !== `ROLLBACK:${targetSha}`) {
@@ -74,6 +102,8 @@ jobs:
 
   rollback:
     needs: validate-target
+    # A job-only rerun must not reuse an earlier evidence check.
+    if: inputs.failed_run_id == '' || github.run_attempt == '1'
     uses: ./.github/workflows/promote.yml
     with:
       environment: prod
@@ -99,6 +129,7 @@ jobs:
 
   record-target-deployment:
     needs: [validate-target, rollback]
+    if: inputs.failed_run_id == '' || github.run_attempt == '1'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
