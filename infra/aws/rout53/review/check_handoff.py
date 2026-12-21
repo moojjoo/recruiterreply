@@ -51,9 +51,18 @@ def inspect(plan, expected):
     return seen
 
 
+TEST_KEY = 'module.bff_sessions[0].aws_kms_key.sessions["test"]'
+TEST_ALIAS = 'module.bff_sessions[0].aws_kms_alias.sessions["test"]'
+
+
 def check(local, global_plan):
     losing = inspect(local, set(OVERLAPS))
     winning = inspect(global_plan, set())
+    require({TEST_KEY, TEST_ALIAS} <= winning.keys())
+    key, alias = winning[TEST_KEY], winning[TEST_ALIAS]
+    require(isinstance(key["id"], str) and key["id"] and key["is_enabled"] is True)
+    require(alias["name"] == "alias/recruiterreply-test-bff-sessions")
+    require(alias["target_key_id"] == key["id"])
     require(set(OVERLAPS.values()) <= winning.keys())
     require(RETAINED | OVERLAPS.keys() == losing.keys())
     for source, target in OVERLAPS.items():

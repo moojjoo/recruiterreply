@@ -36,7 +36,11 @@ module "bff_sessions" {
 
   app_name     = var.app_name
   environments = var.bff_session_environments
-  tags         = var.tags
+
+  # #954: the active Test table is outside this state. Preserve its existing
+  # key and alias until #831 has verified recovery and retired all consumers.
+  retain_test_key = true
+  tags            = var.tags
 }
 
 module "application_identity" {

@@ -39,6 +39,14 @@ def pair():
     def plan():
         return dict(complete=True, errored=False, resource_changes=[], output_changes={})
     local, remote = plan(), plan()
+    key = row('module.bff_sessions[0].aws_kms_key.sessions["test"]', "existing-key")
+    key["type"] = "aws_kms_key"
+    key["change"]["before"]["is_enabled"] = True
+    alias = row('module.bff_sessions[0].aws_kms_alias.sessions["test"]', "existing-alias")
+    alias["type"] = "aws_kms_alias"
+    alias["change"]["before"].update(name="alias/recruiterreply-test-bff-sessions",
+                                     target_key_id="existing-key")
+    remote["resource_changes"].extend([key, alias])
     for source, target in VERIFIED.items():
         local["resource_changes"].append(row(source, source, "forget"))
         remote["resource_changes"].append(row(target, source))
@@ -47,6 +55,22 @@ def pair():
 
 
 class Handoff(unittest.TestCase):
+    def test_retained_encryption(self):
+        for index in (0, 1):
+            with self.assertRaises(ValueError):
+                plans = pair()
+                plans[1]["resource_changes"].pop(index)
+                check(*plans)
+            with self.assertRaises(ValueError):
+                plans = pair()
+                plans[1]["resource_changes"][index]["change"]["actions"] = ["create"]
+                check(*plans)
+        for index, field, value in [(0, "is_enabled", False), (1, "target_key_id", "other")]:
+            with self.assertRaises(ValueError):
+                plans = pair()
+                plans[1]["resource_changes"][index]["change"]["before"][field] = value
+                check(*plans)
+
     def test_config(self):
         source = (Path(__file__).resolve().parents[1] / "route53.tf").read_text()
         blocks = re.findall(r"removed\s*{\s*from\s*=\s*(\S+)\s*lifecycle\s*{\s*destroy\s*=\s*false\s*}\s*}", source)

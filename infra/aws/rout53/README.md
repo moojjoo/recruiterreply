@@ -29,3 +29,7 @@ python3 -B review/check_handoff.py "$LOCAL_PLAN_JSON" "$GLOBAL_PLAN_JSON"
 Before execution discard plans and revert this proposal to withdraw. After a partial write freeze both roots, preserve fresh snapshots, compare lineage and serial, and separately review recovery of affected bindings and matching configuration. Never overwrite intervening writes.
 
 The initial local rehearsal reported certificate and function drift. The global preview failed on protected Test infrastructure. Resolve both before proceeding. Environment isolation, Test retirement and Production headers are separate operations.
+
+## Test session encryption hold
+
+Until #831 retires the external Test session table, require both existing Test KMS bindings in the global plan. The checker rejects a missing binding, a new key, a disabled key or an alias pointing elsewhere. Independently compare the live table encryption ARN to the alias target and verify key status before any operation. A Terraform postcondition can run after creation if state is missing. Never rely on it alone. A missing binding requires investigation and separate recovery review. Revisit this check with the approved retirement change.
