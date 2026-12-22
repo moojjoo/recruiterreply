@@ -1,11 +1,13 @@
 // Post-deployment reconciliation: fail closed on missing evidence or permissions.
-const MARKER = /(?:^|\n)Dev-Completes:\s*#(\d+)\b/gim;
-const eligibleLabel = 'dev-acceptance-verified';
-const requiredChecks = ['verify', 'test', 'CodeQL required gate'];
-const {acceptanceChecklistComplete, postMergeValidationComplete} = require('./pr-issue-linking.cjs');
+const assert = require('node:assert/strict');
+const MARKER = /^Dev-Completes:[ \t]+#([1-9]\d*)[ \t]*\r?$/gim;
+const {verifyDevCloseout} = require('./verify-dev-closeout.cjs');
+const {issueRoutingText, issueNumberFromPullRequest, acceptanceChecklistComplete,
+  postMergeValidationComplete} = require('./pr-issue-linking.cjs');
+const requiredChecks = ['verify', 'test', 'CodeQL required gate', 'PR readiness policy'];
 
 function linkedIssues(body = '') {
-  return [...new Set([...body.matchAll(MARKER)].map(m => Number(m[1])))];
+  return [...new Set([...issueRoutingText(body).matchAll(MARKER)].map(m => Number(m[1])))];
 }
 function findProject(projects) {
   const matches = projects.filter(p => ["recruiterreply project", "@moojjoo's recruiterreply project"].includes(p.title.toLowerCase()));
@@ -13,24 +15,24 @@ function findProject(projects) {
   return matches[0];
 }
 function checksPass(checks, headSha, names = requiredChecks) {
-  return names.every(name => checks.some(check => check.name === name && check.head_sha === headSha && check.conclusion === 'success'));
-}
-async function findVerifiedDeploymentForIssue({github, owner, repo, issueNumber}) {
-  const prs = await github.paginate(github.rest.pulls.list, {
-    owner, repo, state: 'closed', base: 'main', sort: 'updated', direction: 'desc', per_page: 100
+  return names.every(name => {
+    const matching = checks.filter(check => check.name === name && check.head_sha === headSha);
+    return matching.length === 1 && matching[0].app?.id === 15368 &&
+      matching[0].status === 'completed' && matching[0].conclusion === 'success';
   });
-  for (const pr of prs) {
-    if (!pr.merged_at || !pr.merge_commit_sha || !linkedIssues(pr.body || '').includes(issueNumber) ||
-        !acceptanceChecklistComplete(pr.body || '') || !postMergeValidationComplete(pr.body || '')) continue;
-    const {data: matchingRuns} = await github.rest.actions.listWorkflowRuns({
-      owner, repo, workflow_id: 'build.yml', head_sha: pr.merge_commit_sha, per_page: 100
-    });
-    const run = (matchingRuns.workflow_runs || []).find(candidate => candidate.name === 'Build and Deploy to Dev' &&
-      candidate.head_sha === pr.merge_commit_sha && candidate.conclusion === 'success');
-    if (run) return {pr, sha: run.head_sha, runUrl: run.html_url};
-  }
-  return null;
 }
+function completionIssue(pr, repository) {
+  const body = issueRoutingText(pr.body);
+  const ids = linkedIssues(body);
+  if (ids.length !== 1 || (body.match(/\bDev-Completes\s*:/gi) || []).length !== 1 ||
+      /^\s*(?:[-*]\s+)?Refs\b/im.test(body)) return null;
+  const branch = /^codex\/(\d+)(?:-|$)/.exec(pr.head.ref);
+  if (branch && Number(branch[1]) !== ids[0]) return null;
+  // Count the final marker alongside branch, explicit scope and closing links.
+  const routed = issueNumberFromPullRequest({...pr, body: body + '\n/execute ' + ids[0]}, repository);
+  return routed === ids[0] ? routed : null;
+}
+
 function createAuthenticatedClient(github, token) {
   if (!token) return github;
   const Client = github.constructor;
@@ -38,120 +40,114 @@ function createAuthenticatedClient(github, token) {
   return new Client({auth: token});
 }
 
-module.exports = async ({github, writeGithub = github, context, core}) => {
+module.exports = async ({github, writeGithub = github, context, core, verify = verifyDevCloseout}) => {
   const {owner, repo} = context.repo;
-  let sha = context.sha;
-  let runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-  let merged;
-  if (context.eventName === 'issues') {
-    if (context.payload.action !== 'labeled' || context.payload.label?.name !== eligibleLabel) {
-      core.notice('Not a Dev acceptance label event; skipping reconciliation.');
-      return;
-    }
-    const deployment = await findVerifiedDeploymentForIssue({
-      github, owner, repo, issueNumber: context.payload.issue.number
-    });
-    if (!deployment) {
-      core.notice(`#${context.payload.issue.number}: no verified Dev deployment found; no issues changed.`);
-      return;
-    }
-    sha = deployment.sha;
-    runUrl = deployment.runUrl;
-    merged = [deployment.pr];
-  } else if (context.ref !== 'refs/heads/main' || !['push', 'workflow_dispatch'].includes(context.eventName)) {
-    core.notice('Not a main deployment event; skipping reconciliation.');
+  const sha = context.sha;
+  if (!process.env.PROJECTS_WRITE_TOKEN) throw new Error('Missing project writer token');
+  const evidence = await verify(context);
+  const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
+    {owner, repo, commit_sha: sha, per_page: 100});
+  const merged = prs.filter(pr => pr.merged_at && pr.base.ref === 'main' && pr.merge_commit_sha === sha);
+  if (merged.length !== 1) {
+    core.notice('No unique merged PR for accepted SHA; no issues changed.');
     return;
   }
-  if (!process.env.PROJECTS_WRITE_TOKEN) {
-    core.warning('Missing PROJECTS_WRITE_TOKEN (Projects write + Issues write); no issues changed.');
+  const [pr] = merged;
+  if (pr.head.repo?.full_name !== owner + '/' + repo || !/^[0-9a-f]{40}$/.test(pr.head.sha)) {
+    core.warning('Untrusted PR source. Manual review required.');
     return;
   }
-  if (process.env.DEV_DEPLOYMENT_VERIFIED !== 'true') {
-    core.warning('Trusted Dev deployment verification is absent; no issues changed.');
+  const issueNumber = completionIssue(pr, owner + '/' + repo);
+  if (!issueNumber || (context.eventName === 'issues' && context.payload.issue.number !== issueNumber)) {
+    core.notice('No unambiguous matching completion marker; no issues changed.');
     return;
   }
-  if (!merged) {
-    const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
-      {owner, repo, commit_sha: sha, per_page: 100});
-    merged = prs.filter(pr => pr.merged_at && pr.base.ref === 'main' && pr.merge_commit_sha === sha);
+  const runUrl = id => `${context.serverUrl}/${owner}/${repo}/actions/runs/${id}`;
+  const body = issueRoutingText(pr.body);
+  if ((body.match(/^## Acceptance criteria/igm) || []).length !== 1 ||
+      (body.match(/^## Post-merge validation/igm) || []).length > 1 ||
+      !acceptanceChecklistComplete(body) || !acceptanceChecklistComplete(pr.body)) {
+    core.warning(`#${pr.number}: ambiguous or incomplete acceptance checklist; skipped`);
+    return;
   }
-  if (!merged.length) {
-    core.notice('No matching merged PR for deployed SHA; no issues changed.');
+  if (!postMergeValidationComplete(body) || !postMergeValidationComplete(pr.body)) {
+    core.warning(`#${pr.number}: post-merge validation is missing or incomplete; skipped`);
     return;
   }
   const result = await writeGithub.graphql(`query {
     user(login: "moojjoo") {
       projectsV2(first: 100) {
-        nodes { id title fields(first: 100) { nodes {
+        nodes { id number title fields(first: 100) { nodes {
           ... on ProjectV2SingleSelectField { id name options { id name } }
         } } }
       }
     }
   }`);
   const target = findProject(result.user?.projectsV2?.nodes || []);
+  assert.equal(target.number, 2, 'Unexpected project');
   const field = target.fields.nodes.find(f => f.name === 'Status' && f.options);
   const done = field?.options.find(o => o.name === 'Done');
   if (!field || !done) throw new Error('Project Status/Done field missing');
-  for (const pr of merged) {
-    if (!acceptanceChecklistComplete(pr.body || '')) {
-      core.warning(`#${pr.number}: acceptance checklist is missing or incomplete; skipped`);
-      continue;
-    }
-    if (!postMergeValidationComplete(pr.body || '')) {
-      core.warning(`#${pr.number}: post-merge validation is missing or incomplete; skipped`);
-      continue;
-    }
-    const checks = await github.paginate(github.rest.checks.listForRef,
-      {owner, repo, ref: pr.head.sha, per_page: 100});
-    if (!checksPass(checks, pr.head.sha)) {
-      core.warning(`#${pr.number}: required current-head checks are incomplete; skipped`);
-      continue;
-    }
-    for (const issue_number of linkedIssues(pr.body || '')) {
-      const {data: issue} = await github.rest.issues.get({owner, repo, issue_number});
-      if (issue.pull_request) continue;
-      const items = await writeGithub.graphql(`query($id: ID!) {
-        node(id: $id) { ... on Issue { projectItems(first: 100) {
-          nodes { id project { id } }
-        } } }
-      }`, {id: issue.node_id});
-      const item = items.node?.projectItems?.nodes?.find(i => i.project.id === target.id);
-      if (!item) {
-        core.warning(`#${issue_number}: not in target project; skipped`);
-        continue;
-      }
-      const marker = `<!-- dev-reconcile:${sha}:issue-${issue_number} -->`;
-      const comments = await github.paginate(github.rest.issues.listComments,
-        {owner, repo, issue_number, per_page: 100});
-      if (issue.state === 'closed' && comments.some(c => c.body?.includes(marker))) {
-        core.notice(`#${issue_number}: already reconciled`);
-        continue;
-      }
-      if (issue.state !== 'open') {
-        core.warning(`#${issue_number}: already closed without reconciliation evidence; manual review needed`);
-        continue;
-      }
-      await writeGithub.graphql(`mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
-        updateProjectV2ItemFieldValue(input: {
-          projectId: $project, itemId: $item, fieldId: $field,
-          value: {singleSelectOptionId: $option}
-        }) { projectV2Item { id } }
-      }`, {project: target.id, item: item.id, field: field.id, option: done.id});
-      // Comment first so a closure failure can be retried without losing the audit trail.
-      if (!comments.some(c => c.body?.includes(marker))) {
-        await writeGithub.rest.issues.createComment({owner, repo, issue_number, body:
-          `${marker}\nDev acceptance verified. PR #${pr.number}; deployed SHA \`${sha}\`; workflow ${runUrl}.\nProject Status: Done.`});
-      }
-      await writeGithub.rest.issues.update({owner, repo, issue_number, state: 'closed', state_reason: 'completed'});
-      core.notice(`#${issue_number}: closed and marked Done`);
-    }
+  const issue_number = issueNumber;
+  const {data: issue} = await github.rest.issues.get({owner, repo, issue_number});
+  if (issue.pull_request) return;
+  const items = await writeGithub.graphql(`query($id: ID!) {
+    node(id: $id) { ... on Issue { projectItems(first: 100) {
+      nodes { id project { id } }
+    } } }
+  }`, {id: issue.node_id});
+  const item = items.node?.projectItems?.nodes?.find(i => i.project.id === target.id);
+  if (!item) {
+    core.warning(`#${issue_number}: not in target project; skipped`);
+    return;
   }
+  if (issue.state !== 'open') {
+    core.notice(`#${issue_number}: already closed; no changes`);
+    return;
+  }
+  const marker = `<!-- dev-reconcile:${sha}:issue-${issue_number} -->`;
+  const message = `${marker}\nDev acceptance verified. PR #${pr.number}, deployed SHA \`${sha}\`, deployment ${evidence.deploymentId}. Build ${runUrl(evidence.buildRunId)} and acceptance ${runUrl(evidence.acceptanceRunId)}.\nProject status is Done.`;
+  // Re-read the release and manual gates after collecting project and check data.
+  const latest = await verify(context);
+  assert.deepEqual(latest, evidence, 'Dev evidence changed');
+  const checks = await github.paginate(github.rest.checks.listForRef,
+    {owner, repo, ref: pr.head.sha, per_page: 100, filter: 'latest'});
+  if (!checksPass(checks, pr.head.sha)) throw new Error('Missing or conflicting trusted PR checks');
+  const events = await github.paginate(github.rest.issues.listEvents, {owner, repo, issue_number, per_page: 100});
+  if (events.some(event => event.event === 'reopened' && Date.parse(event.created_at) >= Date.parse(pr.merged_at))) {
+    core.warning('Issue reopened after merge. Manual review required.');
+    return;
+  }
+  const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number, per_page: 100});
+  const {data: fresh} = await github.rest.pulls.get({owner, repo, pull_number: pr.number});
+  if (fresh.body !== pr.body || fresh.head.sha !== pr.head.sha || fresh.merge_commit_sha !== sha) {
+    throw new Error('Pull request changed during verification');
+  }
+  const {data: current} = await github.rest.issues.get({owner, repo, issue_number});
+  if (current.state !== 'open' || current.node_id !== issue.node_id || current.updated_at !== issue.updated_at ||
+      (context.eventName === 'issues' && !current.labels.some(label => label.name === 'dev-acceptance-verified'))) {
+    throw new Error('Issue or retry authorization changed during verification');
+  }
+  const {data: main} = await github.rest.git.getRef({owner, repo, ref: 'heads/main'});
+  assert.equal(main.object.sha, sha, 'Main changed before closeout');
+  await writeGithub.graphql(`mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+    updateProjectV2ItemFieldValue(input: {
+      projectId: $project, itemId: $item, fieldId: $field,
+      value: {singleSelectOptionId: $option}
+    }) { projectV2Item { id } }
+  }`, {project: target.id, item: item.id, field: field.id, option: done.id});
+  // Comment first so a closure failure can be retried without losing the audit trail.
+  if (!comments.some(c => c.user?.login === owner && c.body === message)) {
+    await writeGithub.rest.issues.createComment({owner, repo, issue_number, body: message});
+  }
+  await writeGithub.rest.issues.update({owner, repo, issue_number, state: 'closed', state_reason: 'completed'});
+  core.notice(`#${issue_number}: closed and marked Done`);
 };
 module.exports.linkedIssues = linkedIssues;
 module.exports.findProject = findProject;
 module.exports.acceptanceChecklistComplete = acceptanceChecklistComplete;
 module.exports.postMergeValidationComplete = postMergeValidationComplete;
 module.exports.checksPass = checksPass;
-module.exports.findVerifiedDeploymentForIssue = findVerifiedDeploymentForIssue;
+module.exports.completionIssue = completionIssue;
 module.exports.createAuthenticatedClient = createAuthenticatedClient;
 module.exports.requiredChecks = requiredChecks;

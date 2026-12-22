@@ -1,7 +1,7 @@
 # Release promotion controls (issue #237)
 
 ## Commands
-- Dev: implement and merge an issue PR; the existing Build (Dev) workflow deploys the main SHA and automatically reconciles eligible `Dev-Completes` issues after deployment and smoke verification. The optional `dev-acceptance-verified` label triggers a retry for an already verified deployment.
+- **Dev** — Merge the authorized issue PR. The build deploys the `main` SHA, runs smoke checks and dispatches exact-release authenticated acceptance. The acceptance run waits for the build to finish.
 - Prod: GitHub Actions > Promote to Prod > Run workflow with `expected_sha`. Releases go straight from Dev to Production (#800). The workflow runs the [Dev candidate verifier](../.github/scripts/collect-dev-production-candidate.cjs) and refuses promotion unless `expected_sha` is the latest successful Dev deployment, built by the latest `main` build, with passing exact-release Dev acceptance (first attempt) for the same backend digest. Production then requires the ECR digest to equal that accepted digest. To check eligibility without deploying, run Check Dev Candidate for Production.
 - Test is retired (#831): Promote to Test and its smoke check were removed. Remaining Test infrastructure and data are removed only with separate owner approval; historical Test evidence is kept.
 - Application rollback: GitHub Actions > Roll Back Production Application > Run workflow. Supply a prior successful Production SHA and type `ROLLBACK:<target_sha>` exactly. This restores application artifacts only; it does not run EF migrations or restore the database. The rollback records an explicit Production deployment status for the target SHA so the subsequent restore guard sees the actual deployed release. After validation, run the same workflow with the current release SHA to restore the forward release.
@@ -10,7 +10,9 @@
 ## Evidence
 The Dev build records a versioned aggregate release manifest containing the source SHA, build run, backend image/digest, and frontend digest alongside the backend and frontend artifacts. The reusable promotion workflow requires and verifies that manifest before any environment mutation, then emits an environment manifest containing the deployed SHA, digests, environment, run URL, and success timestamp after smoke tests. Production eligibility comes from the latest Dev deployment status plus the exact-release acceptance artifact for that SHA and digest. Environment-specific runtime config.js and robots.txt intentionally differ and are not included in the original frontend digest.
 
-Dev completion is automated from the verified merged SHA, required checks, deployment, and smoke evidence. Production remains a separate, explicit promotion and retains its GitHub environment approval gate.
+After authenticated acceptance succeeds, a separate `workflow_run` checks the current `main` SHA against the merged PR, required checks, build, deployment, smoke results and exact-release acceptance evidence. An eligible `Dev-Completes` issue can close once any required manual checks are complete. The owner can retry for that same current SHA by applying `dev-acceptance-verified` to the issue. Issues for superseded releases stay open for manual review. See [Dev issue completion](DEVELOPMENT_WORKFLOW.md#dev-issue-completion).
+
+Production remains a separate, explicit promotion and retains its GitHub environment approval gate.
 
 ## Changelog and public versions
 

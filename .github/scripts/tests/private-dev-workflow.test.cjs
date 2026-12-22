@@ -133,9 +133,9 @@ test('the Dev caller dispatches acceptance with the promotion outputs', () => {
 });
 
 test('a failed acceptance dispatch still blocks Dev readiness and issue closeout', () => {
-  for (const job of ['dev-ready-notification', 'reconcile-dev-issues']) {
-    assert.match(build, new RegExp(`\\n  ${job}:\\n    needs: \\[deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http\\]`));
-  }
+  assert.match(build, /\n  dev-ready-notification:\n    needs: \[deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http\]/);
+  assert.doesNotMatch(build, /reconcile-dev-issues\.cjs|PROJECTS_WRITE_TOKEN/);
+  // The closeout tests require the dispatch job and step to have succeeded.
   assert.match(build, /"\$DISPATCH" != 'success'/);
 });
 

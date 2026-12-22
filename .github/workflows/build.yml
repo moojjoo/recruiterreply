@@ -92,7 +92,7 @@ jobs:
         run: node --test .github/scripts/tests/issue-reconciliation-report.test.cjs
 
       - name: Test issue reconciliation logic
-        run: node --test .github/scripts/tests/reconcile-dev-issues.test.cjs
+        run: node --test .github/scripts/tests/{reconcile-dev-issues,verify-dev-closeout}.test.cjs
 
       - name: Test Docker image retention safety
         run: |
@@ -422,33 +422,8 @@ jobs:
             echo '🧪 CI deployment and configured smoke checks passed.'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  reconcile-dev-issues:
-    needs: [deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http]
-    if: github.ref == 'refs/heads/main' && needs.deploy-dev.result == 'success' && needs.verify-dev-seo-http.result == 'success' && needs.deploy-dev.outputs.authenticated_browser == 'success'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: read
-      actions: read
-      checks: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Reconcile completed issues
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          PROJECTS_WRITE_TOKEN: ${{ secrets.PROJECTS_WRITE_TOKEN }}
-          DEV_DEPLOYMENT_VERIFIED: 'true'
-        with:
-          github-token: ${{ secrets.PROJECTS_WRITE_TOKEN || github.token }}
-          script: |
-            const reconcile = require('./.github/scripts/reconcile-dev-issues.cjs');
-            await reconcile({github, context, core});
-
+  # Exact acceptance waits for this build. Issue closeout runs separately
+  # on its successful completion in reconcile-dev-acceptance.yml.
   dev-lockdown-status:
     needs: [verify, build, deploy-dev, dispatch-dev-acceptance, verify-dev-seo-http]
     if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

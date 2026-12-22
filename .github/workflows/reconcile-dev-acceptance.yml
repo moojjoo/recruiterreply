@@ -1,33 +1,48 @@
-name: Reconcile Dev acceptance label
+name: Reconcile verified Dev acceptance
 
-# A product-acceptance label is an optional retry signal for a previously
-# deployed issue. Routine Dev completion is reconciled directly by build.yml.
 on:
+  workflow_run:
+    workflows: ["Authenticated Dev/Test Playwright"]
+    branches: [main]
+    types: [completed]
   issues:
     types: [labeled]
 
 permissions:
   contents: read
-  issues: write
+  issues: read
   pull-requests: read
   actions: read
   checks: read
+  deployments: read
 
 jobs:
   reconcile:
-    if: github.event.label.name == 'dev-acceptance-verified'
+    if: >-
+      github.repository == 'moojjoo/recruiterreply' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'issues' && github.event.label.name == 'dev-acceptance-verified' &&
+        github.actor == github.repository_owner) ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_sha == github.sha))
+    # Ignore unrelated labels before joining this release's queue.
+    concurrency:
+      group: dev-closeout-${{ github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Reconcile the verified Dev deployment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PROJECTS_WRITE_TOKEN: ${{ secrets.PROJECTS_WRITE_TOKEN }}
-          DEV_DEPLOYMENT_VERIFIED: 'true'
+          GH_TOKEN: ${{ github.token }}
         with:
           github-token: ${{ github.token }}
           script: |

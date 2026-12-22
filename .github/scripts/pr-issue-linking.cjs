@@ -105,4 +105,4 @@ function ensureIssueLink(body, issueNumber) {
   return `${text}\n\n## Issue linking\n${relation}\n`;
 }
 
-module.exports = {issueNumberFromPullRequest, executeDevOptIn, linkedIssueNumbers, acceptanceChecklistComplete, postMergeValidationComplete, ensureIssueLink};
+module.exports = {issueRoutingText, issueNumberFromPullRequest, executeDevOptIn, linkedIssueNumbers, acceptanceChecklistComplete, postMergeValidationComplete, ensureIssueLink};

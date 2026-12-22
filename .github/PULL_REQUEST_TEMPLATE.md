@@ -5,9 +5,11 @@ Describe the implementation, commits, tests and verification workflow links. Do 
 Use `RR-<linked-issue>: <summary>` with the repository issue number and no zero padding, for example `RR-544: Optimize RecruiterReply pricing`. This is a PR-title convention, not a Conventional Commit message.
 
 ## Acceptance criteria
-- [ ] All issue acceptance criteria implemented and verified
-- [ ] CI, CodeQL and applicable security checks pass on current SHA
-- [ ] Dev deployment and smoke tests verified on the final merged SHA
+Replace the example with concrete pre-merge criteria for this PR. Automation verifies CI, CodeQL, deployment, smoke and authenticated acceptance directly.
+
+- [ ] The implementation meets the stated scope and the evidence covers its failure paths.
+
+Add a separate `## Post-merge validation` checklist only for required manual tasks. Unchecked tasks keep the issue open.
 
 ## Changelog
 For user-facing changes, add a short entry under Unreleased in `CHANGELOG.md`. For internal-only work, replace this guidance with a line like `Changelog: N/A — Updates the contributor setup instructions only.` Do not include secrets, user data, or nonpublic incident details.
@@ -20,4 +22,4 @@ Use `Refs #123` for partial implementation. Only the final PR that fully satisfi
 The body marker remains required; the `RR-123` title prefix does not replace issue linking.
 
 ## Closure approval
-The trusted post-Dev-deployment reconciler closes eligible issues after final PR checks, deployed SHA, smoke verification and project membership checks pass. The optional `dev-acceptance-verified` label can trigger a retry for product acceptance, but is not required for routine Dev completion.
+After authenticated acceptance succeeds, the reconciler verifies the current `main` SHA, release evidence, PR checks, checklists and project membership. After manual validation, the owner can apply `dev-acceptance-verified` to the issue to retry the same checks for current `main` only. Issues for superseded releases stay open for manual review.
