@@ -1,10 +1,17 @@
 name: Reconcile verified Dev acceptance
 
 on:
-  workflow_run:
-    workflows: ["Authenticated Dev/Test Playwright"]
-    branches: [main]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      acceptance_run_id:
+        required: true
+        type: string
+      build_run_id:
+        required: true
+        type: string
+      deployed_sha:
+        required: true
+        type: string
   issues:
     types: [labeled]
 
@@ -17,15 +24,37 @@ permissions:
   deployments: read
 
 jobs:
-  reconcile:
+  wait-for-acceptance:
+    permissions:
+      contents: read
+      actions: read
     if: >-
       github.repository == 'moojjoo/recruiterreply' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'issues' && github.event.label.name == 'dev-acceptance-verified' &&
         github.actor == github.repository_owner) ||
-       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'workflow_dispatch' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_sha == github.sha))
+       (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' &&
+        inputs.deployed_sha == github.sha))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait for the dispatched acceptance run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const {waitForAcceptance} = require('./.github/scripts/verify-dev-closeout.cjs');
+            await waitForAcceptance(context);
+
+  reconcile:
+    needs: wait-for-acceptance
     # Ignore unrelated labels before joining this release's queue.
     concurrency:
       group: dev-closeout-${{ github.sha }}

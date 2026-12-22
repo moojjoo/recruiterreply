@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
+const {spawnSync} = require('node:child_process');
 
 const root = join(__dirname, '../..');
 const build = readFileSync(join(root, 'workflows/build.yml'), 'utf8');
@@ -112,6 +113,76 @@ test('Dev no-op promotions never dispatch acceptance for an undeployed rebuilt d
   assert.equal(evaluate('prod', 'false'), false);
   assert.equal(evaluate('test', 'false'), false, 'Test is retired (#831)');
   assert.equal(evaluate('test', 'true'), false, 'Test is retired (#831)');
+});
+
+const dispatchEnv = {
+  PATH: '/nonexistent', GH_TOKEN: 'fixture', GITHUB_API_URL: 'https://api.example.invalid',
+  GITHUB_REPOSITORY: 'example/repo', GITHUB_RUN_ID: '50000000001',
+  ENVIRONMENT: 'dev', DEPLOYED_SHA: 'a'.repeat(40), BACKEND_DIGEST: 'sha256:' + 'b'.repeat(64),
+};
+
+function runDispatcher({acceptance = {workflow_run_id: 50000000002}, closeout = {workflow_run_id: 50000000003}, fail = ''} = {}) {
+  const step = dispatcher.split('- name: Dispatch authenticated lower-environment validation')[1].split('\n      - name:')[0];
+  const script = step.split('\n        run: |\n')[1].replace(/^          /gm, '');
+  // Disable PATH lookup. Capture curl arguments on fd 3 even inside command substitutions.
+  const stub = `
+    jq() { /usr/bin/jq "$@"; }
+    curl() {
+      jq -cn --args '$ARGS.positional' -- "$@" >&3
+      if [[ "$*" == *playwright-authenticated.yml* ]]; then
+        printf '%s\\n' "$ACCEPTANCE"
+        [[ "$FAIL" != acceptance ]] || return 22
+      else
+        printf '%s\\n' "$CLOSEOUT"
+        [[ "$FAIL" != closeout ]] || return 22
+      fi
+    }
+  `;
+  const result = spawnSync('/bin/bash', ['-c', stub + script], {
+    env: {...dispatchEnv, ACCEPTANCE: JSON.stringify(acceptance), CLOSEOUT: JSON.stringify(closeout), FAIL: fail},
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe'], encoding: 'utf8', timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  const calls = result.output[3].trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  return {status: result.status, stderr: result.stderr, calls};
+}
+
+test('Dev dispatch binds closeout to the exact accepted run ID, build and SHA', () => {
+  const {status, stderr, calls} = runDispatcher();
+  assert.equal(status, 0, stderr);
+  assert.equal(calls.length, 2);
+  const inputs = [
+    {environment: 'dev', deployed_sha: dispatchEnv.DEPLOYED_SHA,
+      backend_digest: dispatchEnv.BACKEND_DIGEST, test_revision: dispatchEnv.DEPLOYED_SHA},
+    {acceptance_run_id: '50000000002', build_run_id: dispatchEnv.GITHUB_RUN_ID, deployed_sha: dispatchEnv.DEPLOYED_SHA},
+  ];
+  for (const [index, workflow] of ['playwright-authenticated', 'reconcile-dev-acceptance'].entries()) {
+    const args = calls[index];
+    assert.ok(args.includes('--fail-with-body'));
+    assert.equal(args[args.indexOf('-X') + 1], 'POST');
+    assert.ok(args.some((arg, i) => arg === '-H' && args[i + 1] === 'X-GitHub-Api-Version: 2026-03-10'));
+    assert.ok(args.includes('https://api.example.invalid/repos/example/repo/actions/workflows/' + workflow + '.yml/dispatches'));
+    assert.deepEqual(JSON.parse(args[args.indexOf('--data') + 1]), {ref: 'main', inputs: inputs[index]});
+  }
+});
+
+test('invalid run IDs fail either dispatch and prevent further requests', () => {
+  for (const phase of ['acceptance', 'closeout']) {
+    for (const id of [undefined, null, '50000000004', 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const {status, calls} = runDispatcher({[phase]: {workflow_run_id: id}});
+      assert.notEqual(status, 0, phase + ' ' + String(id));
+      assert.equal(calls.length, phase === 'acceptance' ? 1 : 2);
+    }
+  }
+});
+
+test('HTTP failures block readiness even when the response contains a valid run ID', () => {
+  for (const fail of ['acceptance', 'closeout']) {
+    const {status, calls} = runDispatcher({fail});
+    assert.notEqual(status, 0, fail);
+    assert.equal(calls.length, fail === 'acceptance' ? 1 : 2);
+  }
 });
 
 test('the Dev caller dispatches acceptance with the promotion outputs', () => {
