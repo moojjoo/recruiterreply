@@ -23,6 +23,90 @@ public sealed class StripeBillingLedgerPostgresTests
     private const string WebhookSecret = "whsec_test_secret";
 
     [PostgresFact(ConnectionVariable)]
+    public async Task ReplayedUpdatePreservesRecoveryAndCannotOverwriteConcurrentCancellation()
+    {
+        var options = new DbContextOptionsBuilder<RecruiterReplyDbContext>()
+            .UseNpgsql(Environment.GetEnvironmentVariable(ConnectionVariable)).Options;
+        await using var db = new RecruiterReplyDbContext(options);
+        await db.Database.MigrateAsync();
+        var suffix = Guid.NewGuid().ToString("N");
+        var user = new UserEntity
+        {
+            Id = Guid.NewGuid(), Email = $"{suffix}@example.invalid", StripeCustomerId = $"cus_{suffix}",
+            StripeSubscriptionId = $"sub_{suffix}", SubscriptionTier = PlanTiers.Professional,
+            SubscriptionStatus = "trialing", IsActive = true
+        };
+        var control = new UserEntity
+        {
+            Id = Guid.NewGuid(), Email = $"control-{suffix}@example.invalid", StripeCustomerId = $"cus_control_{suffix}",
+            StripeSubscriptionId = $"sub_control_{suffix}", SubscriptionTier = PlanTiers.Professional,
+            SubscriptionStatus = "trialing", IsActive = true
+        };
+        db.Users.AddRange(user, control);
+        await db.SaveChangesAsync();
+
+        var t0 = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
+        var failed = Subscription($"evt_{suffix}_failed", suffix, "customer.subscription.updated", "past_due", t0)
+            .Replace("price_pro_month", "price_recruiter_month");
+        var recovered = Subscription($"evt_{suffix}_active", suffix, "customer.subscription.updated", "active", t0 + 60);
+        var deleted = Subscription($"evt_{suffix}_deleted", suffix, "customer.subscription.deleted", "canceled", t0 + 120);
+        var current = new Stripe.Subscription
+        {
+            Id = user.StripeSubscriptionId, CustomerId = user.StripeCustomerId, Status = "past_due",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data = [new SubscriptionItem { Price = new Price { Id = "price_recruiter_month" } }]
+            }
+        };
+        var stripe = new Mock<IStripeClient>();
+        var lookup = stripe.Setup(c => c.RequestAsync<Stripe.Subscription>(
+            HttpMethod.Get, It.Is<string>(p => p.EndsWith("/" + current.Id)),
+            It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()));
+        lookup.ThrowsAsync(new StripeException("rate limited"));
+        Task<UserEntity> ReadAsync() => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id);
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => DeliverAsync(options, failed, stripe.Object));
+            Assert.Equal("trialing", (await ReadAsync()).SubscriptionStatus);
+
+            lookup.ReturnsAsync(current);
+            await DeliverAsync(options, failed, stripe.Object);
+            Assert.Equal(PlanTiers.RecruiterPro, (await ReadAsync()).SubscriptionTier);
+            Assert.Equal("past_due", (await ReadAsync()).SubscriptionStatus);
+            current.Status = "active";
+            current.Items.Data.Single().Price.Id = "price_pro_month";
+            await DeliverAsync(options, recovered, stripe.Object);
+            await DeliverAsync(options, failed, stripe.Object);
+            Assert.Equal("active", (await ReadAsync()).SubscriptionStatus);
+            Assert.Equal(PlanTiers.Professional, (await ReadAsync()).SubscriptionTier);
+            var facts = (await new StripeBillingLedger(db).ListAsync(false, DateTimeOffset.UtcNow))
+                .Where(f => f.SubscriptionId == current.Id).OrderBy(f => f.OccurredAt).ToList();
+            Assert.Equal(["past_due", "active"], facts.Select(f => f.SubscriptionStatus));
+
+            // Deliver a deletion in another scope while the earlier request awaits Stripe.
+            lookup.Returns(async () =>
+            {
+                await DeliverAsync(options, deleted);
+                return current;
+            });
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => DeliverAsync(options, recovered, stripe.Object));
+            var canceled = await ReadAsync();
+            Assert.Equal(PlanTiers.Free, canceled.SubscriptionTier);
+            Assert.Null(canceled.StripeSubscriptionId);
+            Assert.NotNull(canceled.SubscriptionCancellationEventId);
+            var other = await db.Users.AsNoTracking().SingleAsync(u => u.Id == control.Id);
+            Assert.Equal("trialing", other.SubscriptionStatus);
+            Assert.Equal(control.StripeSubscriptionId, other.StripeSubscriptionId);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlAsync($"DELETE FROM stripe_billing_events WHERE object_id = {current.Id}");
+            await db.Users.Where(u => u.Id == user.Id || u.Id == control.Id).ExecuteDeleteAsync();
+        }
+    }
+
+    [PostgresFact(ConnectionVariable)]
     public async Task DuplicateConcurrentBackfilledAndOutOfOrderDeliveriesReconcileOnce()
     {
         var connection = Environment.GetEnvironmentVariable(ConnectionVariable);
@@ -180,6 +264,7 @@ public sealed class StripeBillingLedgerPostgresTests
             {
                 ["Stripe:WebhookSecret"] = WebhookSecret,
                 ["Stripe:PriceId:Professional"] = "price_pro_month",
+                ["Stripe:PriceId:RecruiterPro"] = "price_recruiter_month",
             }).Build();
         var sut = new BillingService(new UserRepository(db), configuration, NullLogger<BillingService>.Instance,
             stripeClient, dbContext: db, billingLedger: new StripeBillingLedger(db));

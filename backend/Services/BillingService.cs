@@ -570,49 +570,58 @@ public class BillingService : IBillingService
 
     private async Task HandleSubscriptionUpdatedAsync(Event stripeEvent, CancellationToken cancellationToken)
     {
-        if (stripeEvent.Data.Object is not Subscription subscription)
+        if (stripeEvent.Data.Object is not Subscription snapshot
+            || string.IsNullOrWhiteSpace(snapshot.CustomerId) || string.IsNullOrWhiteSpace(snapshot.Id))
         {
             return;
         }
 
-        var user = await _userRepository.GetByStripeCustomerIdAsync(subscription.CustomerId, cancellationToken);
-        if (user is null)
+        var user = await _userRepository.GetByStripeCustomerIdAsync(snapshot.CustomerId, cancellationToken);
+        if (user is null || user.StripeCustomerId != snapshot.CustomerId
+            || (!string.IsNullOrWhiteSpace(user.StripeSubscriptionId) && user.StripeSubscriptionId != snapshot.Id))
         {
             return;
         }
 
-        // Stripe does not guarantee delivery order. When this event is not about the subscription on
-        // record, it may be an old one arriving after a cancellation or a newer subscription, so use
-        // Stripe's current state instead of the event's snapshot.
-        var hasOtherBillingState = !string.IsNullOrWhiteSpace(user.StripeSubscriptionId)
-            || user.SubscriptionStatus == "canceled";
-        if (hasOtherBillingState && user.StripeSubscriptionId != subscription.Id)
+        // A retry can predate a recovery or plan change even on the same subscription.
+        // Keep the original event for the ledger, but only apply Stripe's current state.
+        Subscription current;
+        try
         {
-            subscription = await GetCurrentSubscriptionAsync(subscription.Id, cancellationToken);
-            if (IsEnded(subscription) || subscription.Status == "incomplete")
-            {
-                _logger.LogInformation("Ignored an out-of-order Stripe subscription update");
-                return;
-            }
+            current = await GetCurrentSubscriptionAsync(snapshot.Id, cancellationToken);
+        }
+        catch (StripeException ex)
+        {
+            // The controller reserves StripeException for rejected webhook signatures (400).
+            throw new InvalidOperationException("Could not refresh the Stripe subscription.", ex);
         }
 
-        user.StripeSubscriptionId = subscription.Id;
-        user.SubscriptionStatus = subscription.Status;
-        user.SubscriptionCurrentPeriodEnd = GetCurrentPeriodEnd(subscription);
-        user.SubscriptionCancelAtPeriodEnd = subscription.CancelAtPeriodEnd;
-
-        var priceId = subscription.Items?.Data?.FirstOrDefault()?.Price?.Id;
-        var tier = ResolveTierFromPriceId(priceId);
-        if (tier is not null)
+        if (current is null || current.Id != snapshot.Id || current.CustomerId != snapshot.CustomerId
+            || current.Livemode != stripeEvent.Livemode || string.IsNullOrWhiteSpace(current.Status))
         {
-            user.SubscriptionTier = tier;
-        }
-        if (subscription.Status is not "canceled" and not "incomplete_expired")
-        {
-            user.SubscriptionCancellationEventId = null;
+            throw new InvalidOperationException("Stripe returned an inconsistent subscription.");
         }
 
-        await _userRepository.UpdateAsync(user, cancellationToken);
+        // A deletion event owns the transition to Free. Never reattach an ended subscription.
+        if (IsEnded(current) || current.Status == "incomplete")
+        {
+            return;
+        }
+
+        var tier = ResolveTierFromPriceId(current.Items?.Data?.FirstOrDefault()?.Price?.Id);
+        if (user.StripeSubscriptionId != current.Id &&
+            (tier is null || current.Status is not ("active" or "trialing" or "past_due")))
+        {
+            return;
+        }
+
+        user.StripeSubscriptionId = current.Id;
+        user.SubscriptionStatus = current.Status;
+        user.SubscriptionCurrentPeriodEnd = GetCurrentPeriodEnd(current);
+        user.SubscriptionCancelAtPeriodEnd = current.CancelAtPeriodEnd;
+        user.SubscriptionTier = tier ?? user.SubscriptionTier;
+        user.SubscriptionCancellationEventId = null;
+        await _userRepository.UpdateSubscriptionAsync(user, cancellationToken);
     }
 
     // Since API version 2025-03-31.basil, billing periods live on subscription items.

@@ -340,46 +340,17 @@ public class BillingServiceTests
         var user = BuildUser(stripeCustomerId: "cus_123");
         _userRepository.Setup(r => r.GetByStripeCustomerIdAsync("cus_123", It.IsAny<CancellationToken>())).ReturnsAsync(user);
 
-        var payload = $$"""
-            {
-              "id": "evt_1",
-              "object": "event",
-              "request": null,
-              "api_version": "2025-04-30.basil",
-              "type": "customer.subscription.updated",
-              "data": {
-                "object": {
-                  "id": "sub_123",
-                  "object": "subscription",
-                  "customer": "cus_123",
-                  "status": "active",
-                  "cancel_at_period_end": true,
-                  "items": {
-                    "object": "list",
-                    "data": [
-                      {
-                        "id": "si_1",
-                        "object": "subscription_item",
-                        "current_period_end": 1893456000,
-                        "price": { "id": "price_professional_test", "object": "price" }
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-            """;
-        var signature = StripeSignatureHelper.BuildSignatureHeader(payload, WebhookSecret);
-        var sut = CreateSut();
+        var stripe = StripeReturningSubscription("sub_123", "active", "price_professional_test", cancelAtEnd: true);
+        var sut = CreateSut(stripeClient: stripe.Object);
 
-        await sut.HandleWebhookAsync(payload, signature);
+        await SendAsync(sut, SubscriptionEvent("customer.subscription.updated", "sub_123", "trialing"));
 
         Assert.Equal("sub_123", user.StripeSubscriptionId);
         Assert.Equal("active", user.SubscriptionStatus);
         Assert.True(user.SubscriptionCancelAtPeriodEnd);
         Assert.Equal(PlanTiers.Professional, user.SubscriptionTier);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1893456000).UtcDateTime, user.SubscriptionCurrentPeriodEnd);
-        _userRepository.Verify(r => r.UpdateAsync(user, It.IsAny<CancellationToken>()), Times.Once);
+        _userRepository.Verify(r => r.UpdateSubscriptionAsync(user, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -477,7 +448,7 @@ public class BillingServiceTests
         """;
 
     private static Mock<IStripeClient> StripeReturningSubscription(string subscriptionId, string status,
-        string? priceId = "price_recruiterpro_test", string customerId = "cus_123")
+        string? priceId = "price_recruiterpro_test", string customerId = "cus_123", bool cancelAtEnd = false)
     {
         var client = new Mock<IStripeClient>();
         client
@@ -488,7 +459,15 @@ public class BillingServiceTests
                 Id = subscriptionId,
                 CustomerId = customerId,
                 Status = status,
-                Items = new StripeList<SubscriptionItem> { Data = [new SubscriptionItem { Price = new Price { Id = priceId } }] },
+                CancelAtPeriodEnd = cancelAtEnd,
+                Items = new StripeList<SubscriptionItem>
+                {
+                    Data = [new SubscriptionItem
+                    {
+                        Price = new Price { Id = priceId },
+                        CurrentPeriodEnd = DateTimeOffset.FromUnixTimeSeconds(1893456000).UtcDateTime
+                    }]
+                },
             });
         return client;
     }
@@ -535,6 +514,76 @@ public class BillingServiceTests
         await SendAsync(sut, SubscriptionEvent("customer.subscription.deleted", "sub_123", "canceled", live: liveEvent));
 
         Assert.Equal(PlanTiers.Free, user.SubscriptionTier);
+    }
+
+    [Fact]
+    public async Task DelayedSubscriptionUpdate_DoesNotRestoreHigherPriceOrFailedPayment()
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var stripe = StripeReturningSubscription("sub_123", "active", "price_professional_test");
+        var sut = CreateSut(stripeClient: stripe.Object);
+        var old = SubscriptionEvent("customer.subscription.updated", "sub_123", "past_due")
+            .Replace("price_professional_test", "price_recruiterpro_test");
+
+        await SendAsync(sut, old);
+        await SendAsync(sut, old);
+
+        Assert.Equal(PlanTiers.Professional, user.SubscriptionTier);
+        Assert.Equal("active", user.SubscriptionStatus);
+        _userRepository.Verify(r => r.UpdateSubscriptionAsync(user, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task SubscriptionUpdate_LookupFailureIsRetryableAndDoesNotRecordOrApplySnapshot()
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var stripe = new Mock<IStripeClient>();
+        stripe.Setup(c => c.RequestAsync<Subscription>(HttpMethod.Get, It.IsAny<string>(),
+            It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StripeException("rate limited"));
+        var ledger = new Mock<IStripeBillingLedger>();
+        var sut = new BillingService(_userRepository.Object, BuildConfig(), NullLogger<BillingService>.Instance,
+            stripe.Object, billingLedger: ledger.Object);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SendAsync(sut, SubscriptionEvent("customer.subscription.updated", "sub_123", "past_due")));
+
+        Assert.Equal("active", user.SubscriptionStatus);
+        _userRepository.Verify(r => r.UpdateSubscriptionAsync(It.IsAny<UserEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+        ledger.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("sub_other", "cus_123", false)]
+    [InlineData("sub_123", "cus_other", false)]
+    [InlineData("sub_123", "cus_123", true)]
+    public async Task SubscriptionUpdate_RejectsInconsistentStripeResponse(string id, string customer, bool live)
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var stripe = new Mock<IStripeClient>();
+        stripe.Setup(c => c.RequestAsync<Subscription>(HttpMethod.Get, It.IsAny<string>(),
+            It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Subscription { Id = id, CustomerId = customer, Status = "past_due", Livemode = live });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SendAsync(CreateSut(stripeClient: stripe.Object), SubscriptionEvent("customer.subscription.updated", "sub_123", "past_due")));
+
+        Assert.Equal("active", user.SubscriptionStatus);
+        _userRepository.Verify(r => r.UpdateSubscriptionAsync(user, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubscriptionUpdate_OtherSubscriptionCannotReplaceTheCurrentOne()
+    {
+        var user = KnownCustomer(PlanTiers.Professional, "active", "sub_123");
+        var stripe = StripeReturningSubscription("sub_other", "active");
+
+        await SendAsync(CreateSut(stripeClient: stripe.Object),
+            SubscriptionEvent("customer.subscription.updated", "sub_other", "active"));
+
+        Assert.Equal("sub_123", user.StripeSubscriptionId);
+        Assert.Equal(PlanTiers.Professional, user.SubscriptionTier);
+        _userRepository.Verify(r => r.UpdateSubscriptionAsync(user, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

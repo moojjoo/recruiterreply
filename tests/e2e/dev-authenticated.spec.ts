@@ -120,12 +120,12 @@ test.describe('deployed Dev authenticated smoke', () => {
     expect((await getFromApi(page, '/api/swagger/v1/swagger.json')).status).toBe(200);
   });
 
-  // #951: check persisted entitlements without sending billing events to the smoke account.
+  // #951, #962: inspect persisted entitlements. Signed replay tests run on disposable users only.
   test('profile shows the persisted plan and its comparison allowance', async ({ devPage: page }) => {
     await openDevPage(page, '/dashboard');
     const response = await getFromApi(page, '/api/billing/usage');
     expect(response.status).toBe(200);
-    const { subscriptionTier, usage } = response.body as UsageStatus;
+    const { subscriptionTier, subscriptionStatus, subscriptionCurrentPeriodEnd, subscriptionCancelAtPeriodEnd, usage } = response.body as UsageStatus;
     const plans = {
       free: { label: 'Free', comparisons: 1 },
       professional: { label: 'Professional', comparisons: 50 },
@@ -139,6 +139,10 @@ test.describe('deployed Dev authenticated smoke', () => {
     await openDevPage(page, '/profile');
     await expect(page.getByText('Current Plan', { exact: true })).toBeVisible();
     await expect(page.getByText(plan.label, { exact: true })).toBeVisible();
+    await expect(page.getByText(/Free trial — first charge on/))
+      .toHaveCount(subscriptionStatus === 'trialing' && subscriptionCurrentPeriodEnd ? 1 : 0);
+    await expect(page.getByText(/Cancellation scheduled — your plan remains active until/))
+      .toHaveCount(subscriptionCancelAtPeriodEnd && subscriptionCurrentPeriodEnd ? 1 : 0);
   });
 
   // #712: the profile lists the sign-in methods linked to this one account.
