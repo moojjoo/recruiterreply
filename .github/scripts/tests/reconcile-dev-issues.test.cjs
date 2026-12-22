@@ -12,16 +12,41 @@ test('Project write client is authenticated separately from the read client', ()
   assert.equal(createAuthenticatedClient(readGithub, ''), readGithub);
 });
 
-test('acceptance workflow keeps Actions reads on the default token', () => {
-  const workflow = require('fs').readFileSync(require('path').join(__dirname, '../../workflows/reconcile-dev-acceptance.yml'), 'utf8');
-  assert.match(workflow, /workflow_run:\s+workflows: \["Authenticated Dev\/Test Playwright"\]\s+branches: \[main\]\s+types: \[completed\]/);
-  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/);
-  assert.match(workflow, /github\.actor == github\.repository_owner/);
-  assert.ok(workflow.includes('ref: ${{ github.sha }}'));
-  assert.doesNotMatch(workflow, /: write|ref:.*workflow_run|pull_request_target/);
-  assert.match(workflow, /github-token:\s*\$\{\{ github\.token \}\}/);
-  assert.match(workflow, /createAuthenticatedClient\(github, process\.env\.PROJECTS_WRITE_TOKEN\)/);
-  assert.match(workflow, /reconcile\(\{github, writeGithub, context, core\}\)/);
+const workflow = require('fs').readFileSync(require('path').join(__dirname, '../../workflows/reconcile-dev-acceptance.yml'), 'utf8');
+const [beforeWriter, writer] = workflow.split('\n  reconcile:\n');
+
+test('only a matching bot dispatch or owner retry can start the acceptance wait job', () => {
+  assert.doesNotMatch(workflow, /workflow_run|pull_request_target|: write/);
+  assert.match(beforeWriter, /workflow_dispatch:\s+inputs:/);
+  for (const name of ['acceptance_run_id', 'build_run_id', 'deployed_sha']) {
+    assert.match(beforeWriter, new RegExp(name + ':\\s+required: true\\s+type: string'));
+  }
+  assert.match(beforeWriter, /issues:\s+types: \[labeled\]/);
+  assert.match(beforeWriter, /github\.repository == 'moojjoo\/recruiterreply' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(beforeWriter, /github\.event_name == 'issues' && github\.event\.label\.name == 'dev-acceptance-verified' &&\s+github\.actor == github\.repository_owner/);
+  assert.match(beforeWriter, /github\.event_name == 'workflow_dispatch' && github\.actor == 'github-actions\[bot\]' &&\s+inputs\.deployed_sha == github\.sha/);
+});
+
+test('polling uses read permissions and only runs for dispatches', () => {
+  assert.match(beforeWriter, /wait-for-acceptance:\s+permissions:\s+contents: read\s+actions: read\s+if:/);
+  assert.doesNotMatch(beforeWriter, /secrets\.|PROJECTS_WRITE_TOKEN|continue-on-error/);
+  assert.match(beforeWriter, /timeout-minutes: 18/);
+  assert.match(beforeWriter, /if: github\.event_name == 'workflow_dispatch'\s+uses: actions\/github-script@[0-9a-f]{40}/);
+  assert.match(beforeWriter, /await waitForAcceptance\(context\);/);
+});
+
+test('both jobs check out the trusted SHA and reserve project credentials for the serialized writer', () => {
+  for (const job of [beforeWriter, writer]) {
+    assert.match(job, /uses: actions\/checkout@[0-9a-f]{40}[^\n]*\s+with:\s+ref: \$\{\{ github\.sha \}\}\s+persist-credentials: false/);
+    assert.ok(job.includes('GH_TOKEN: ${{ github.token }}'));
+    assert.ok(job.includes('github-token: ${{ github.token }}'));
+  }
+  assert.match(writer, /^\s+needs: wait-for-acceptance\s/);
+  assert.doesNotMatch(writer, /\bif:|waitForAcceptance|continue-on-error/);
+  assert.match(writer, /group: dev-closeout-\$\{\{ github\.sha \}\}\s+cancel-in-progress: false/);
+  assert.ok(writer.includes('PROJECTS_WRITE_TOKEN: ${{ secrets.PROJECTS_WRITE_TOKEN }}'));
+  assert.match(writer, /createAuthenticatedClient\(github, process\.env\.PROJECTS_WRITE_TOKEN\)/);
+  assert.match(writer, /reconcile\(\{github, writeGithub, context, core\}\)/);
 });
 
 test('only explicit Dev-Completes markers qualify', () => {
@@ -98,7 +123,7 @@ function harness({body = '## Acceptance criteria\n- [x] Complete\n\nDev-Complete
   };
   const notices = [], warnings = [];
   const core = {notice: value => notices.push(value), warning: value => warnings.push(value)};
-  const context = {repo: {owner: 'o', repo: 'r'}, sha, ref: 'refs/heads/main', eventName: 'workflow_run', serverUrl: 'https://github.com', runId: 9};
+  const context = {repo: {owner: 'o', repo: 'r'}, sha, ref: 'refs/heads/main', eventName: 'workflow_dispatch', serverUrl: 'https://github.com', runId: 9};
   const verify = async () => ({sha, buildRunId: 9, deploymentId: 10, acceptanceRunId: 11});
   return {verify, github, core, context, comments, updates, mutations, notices, warnings, state: () => state};
 }

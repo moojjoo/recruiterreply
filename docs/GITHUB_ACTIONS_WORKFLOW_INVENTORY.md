@@ -16,7 +16,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `dev-issue-reconciliation-report.yml` | Schedule, manual dispatch | Retain | Scheduled read-only reconciliation reports |
 | `ecr-image-retention.yml` | Manual dispatch | Retain | Backend ECR retention operation |
 | `dev-production-candidate-tests.yml` | Pull request | Retain | Unit tests for the Production candidate collector |
-| `dispatch-lower-acceptance.yml` | Reusable workflow caller | Retain | Starts Dev browser acceptance; the only promotion step with `actions: write` |
+| `dispatch-lower-acceptance.yml` | Reusable workflow caller | Retain | Starts Dev browser acceptance and dispatches reconciliation with both run IDs and the deployed SHA. Only this promotion step needs `actions: write`. |
 | `email-forwarding.yml` | Pull request, manual dispatch | Retain | Plan/apply/acceptance workflow with protected inputs |
 | `execute-pr-automation.yml` | Review, comment, workflow run | Retain | Protected merge and Dev execution automation; workflow token uses required repository Contents write permission |
 | `frontend-seo.yml` | Pull request, manual dispatch | Retain | Frontend SEO validation |
@@ -30,7 +30,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `private-environment-lockdown.yml` | Push, pull request, manual dispatch | Retain | Private environment guard |
 | `promote-prod.yml` | Manual dispatch | Retain | Explicit Dev → Production promotion boundary; gated on exact-release Dev acceptance (#800) |
 | `promote.yml` | Reusable workflow caller | Retain | Called by Dev and Production promotion paths |
-| `reconcile-dev-acceptance.yml` | Authenticated Playwright `workflow_run` completion on `main`, owner issue label | Retain | Verifies successful exact-release acceptance for current `main` before closing eligible issues. Owner retries use the same checks. |
+| `reconcile-dev-acceptance.yml` | Bot `workflow_dispatch` on `main` from `dispatch-lower-acceptance.yml`, owner issue label | Retain | A read-only job waits for the exact acceptance run. The writer verifies current release evidence on both automatic completion and owner retry. |
 | `rollback-prod.yml` | Manual dispatch | Retain | Guarded application rollback path |
 | `terraform-readonly-audit.yml` | Manual dispatch | Retain | Protected read-only Terraform audit |
 | `terraform-readonly-dev-app-pool.yml` | Manual dispatch | Retain | Protected read-only Dev Cognito app pool plan (#709) |

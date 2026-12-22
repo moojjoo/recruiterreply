@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const {setTimeout: delay} = require('node:timers/promises');
 const {collectCandidate, githubApi, REPOSITORY, REPOSITORY_ID} = require('./collect-dev-production-candidate.cjs');
 
 function successful(items, name) {
@@ -11,9 +12,7 @@ function successful(items, name) {
   return matches[0];
 }
 
-// Both the completion event and the owner retry must prove the same current release.
-// Never substitute the workflow_run head as a checkout ref or trust dispatch inputs.
-async function verifyDevCloseout(context, api = githubApi(), collect = collectCandidate) {
+function validateContext(context) {
   const {owner, repo} = context.repo;
   const {payload, sha} = context;
   assert.ok(owner + '/' + repo === REPOSITORY && payload.repository?.id === REPOSITORY_ID &&
@@ -22,18 +21,50 @@ async function verifyDevCloseout(context, api = githubApi(), collect = collectCa
     assert.ok(context.actor === owner && payload.action === 'labeled' &&
       payload.label?.name === 'dev-acceptance-verified' && Number.isSafeInteger(payload.issue?.number),
     'Expected owner acceptance retry');
-  } else {
-    const run = payload.workflow_run;
-    assert.ok(context.eventName === 'workflow_run' && payload.action === 'completed' &&
-      run?.head_repository?.id === REPOSITORY_ID && run.head_branch === 'main' &&
-      run.head_sha === sha && run.event === 'workflow_dispatch' && run.run_attempt === 1 &&
-      run.status === 'completed' && run.conclusion === 'success', 'Invalid acceptance event');
+    return null;
   }
 
+  const inputs = payload.inputs;
+  const validId = id => typeof id === 'string' && /^[1-9][0-9]*$/.test(id) && Number.isSafeInteger(Number(id));
+  assert.ok(context.eventName === 'workflow_dispatch' && context.actor === 'github-actions[bot]' &&
+    inputs?.deployed_sha === sha && validId(inputs.acceptance_run_id) && validId(inputs.build_run_id) &&
+    inputs.acceptance_run_id !== inputs.build_run_id, 'Invalid acceptance dispatch');
+  return {acceptanceRunId: Number(inputs.acceptance_run_id), buildRunId: Number(inputs.build_run_id)};
+}
+
+// Only the read-only job waits. Cap both the iteration count and elapsed time,
+// reserving one minute for the final githubApi request's timeout.
+async function waitForAcceptance(context, api = githubApi(), sleep = delay) {
+  const dispatch = validateContext(context);
+  assert.ok(dispatch, 'Only dispatched closeout can poll');
+  const deadline = Date.now() + 14 * 60_000;
+  for (let poll = 0; poll < 56 && Date.now() < deadline; poll++) {
+    const run = await api.json('actions/runs/' + dispatch.acceptanceRunId);
+    assert.ok(run.id === dispatch.acceptanceRunId && run.repository?.id === REPOSITORY_ID &&
+      run.head_repository?.id === REPOSITORY_ID && run.head_branch === 'main' &&
+      run.head_sha === context.sha && run.path === '.github/workflows/playwright-authenticated.yml' &&
+      run.event === 'workflow_dispatch' && run.run_attempt === 1, 'Untrusted acceptance run');
+    if (run.status === 'completed') {
+      assert.equal(run.conclusion, 'success', 'Acceptance did not pass');
+      return;
+    }
+    assert.ok(!run.conclusion && ['requested', 'waiting', 'pending', 'queued', 'in_progress'].includes(run.status),
+      'Unexpected acceptance state');
+    if (Date.now() >= deadline) break;
+    await sleep(15_000);
+  }
+  throw new Error('Timed out waiting for authenticated acceptance');
+}
+
+// Neither dispatch inputs nor a successful wait substitute for current release evidence.
+async function verifyDevCloseout(context, api = githubApi(), collect = collectCandidate) {
+  const dispatch = validateContext(context);
+  const {sha} = context;
   const evidence = await collect(api, sha);
   const {buildRunId, acceptanceRunId} = evidence;
-  if (context.eventName === 'workflow_run') {
-    assert.equal(acceptanceRunId, payload.workflow_run.id, 'Superseded acceptance event');
+  if (dispatch) {
+    assert.equal(acceptanceRunId, dispatch.acceptanceRunId, 'Superseded acceptance event');
+    assert.equal(buildRunId, dispatch.buildRunId, 'Superseded build');
   }
   const build = await api.json('actions/runs/' + buildRunId);
   const acceptance = await api.json('actions/runs/' + acceptanceRunId);
@@ -59,4 +90,4 @@ async function verifyDevCloseout(context, api = githubApi(), collect = collectCa
   return evidence;
 }
 
-module.exports = {verifyDevCloseout};
+module.exports = {verifyDevCloseout, waitForAcceptance};
