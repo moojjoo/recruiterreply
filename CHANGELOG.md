@@ -6,6 +6,8 @@ No public version has been published yet.
 
 ## Unreleased
 
+- Fixed missing Stripe processing fees in the owner revenue report for newly processed invoices.
+
 - Fixed delayed subscription updates that could restore an old plan or show a payment as overdue after recovery.
 - Fixed a billing issue where a delayed Checkout notification could switch an upgraded account back to its previous plan.
 - The footer shows the deployed version so you can include it in support requests.
