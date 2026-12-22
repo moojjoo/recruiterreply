@@ -59,3 +59,9 @@ variable "skip_final_snapshot" {
 variable "engine_version" {
   type = string
 }
+
+variable "resource_tags" {
+  description = "Identification tags for the database workload using the shared network."
+  type        = map(string)
+  nullable    = false
+}

@@ -4,6 +4,30 @@ This Terraform stack provisions AWS infrastructure for RecruiterReply, split int
 one **global** root and one root per **environment** (`dev`, `test`, `prod`),
 each with its own S3 remote state.
 
+## Resource identification (#964)
+
+Follow [AWS tagging guidance](https://docs.aws.amazon.com/tag-editor/latest/userguide/best-practices-and-strats.html).
+Use `module.resource_tags.by_environment` to add `recruiterreply:application-id=recruiterreply`
+and `recruiterreply:environment-type` to owned resources. Use `development`, `test`,
+`production`, `development-isolated` or `shared` according to the workload. Keep existing
+tags, including `Application` and `Environment`, which may govern access. The host and
+network in `envs/dev` serve multiple environments. The account-wide GitHub OIDC
+provider is excluded. Never put personal data, credentials or account identifiers in these keys.
+
+**Hold writes.** The code defines desired tags. Keep the [ownership handoff](../rout53/README.md)
+and #930 header change separate. Do not apply a broad plan or use this change to restore
+or delete Test resources. A tag-only operation requires a fresh private inventory, verified
+ownership, service support, tag capacity, access-policy checks, independent review and
+owner approval of the exact resource list and rollback. Re-read all tags immediately before
+and after each change. Stop on conflicts, unrelated differences or errors. To roll back,
+remove only newly added keys whose values still match the approved change. Preserve all
+other keys and stop for review if a subsequent edit conflicts.
+
+Run `terraform init -backend=false` and `terraform test` in `modules/resource_tags`,
+`modules/frontend`, `modules/logging`, `modules/bff_sessions` and `email-forwarding-iam`.
+Validate the frontend provider alias through the `global` root. Mocks check intended tags,
+not service permissions or live drift.
+
 ## Current deployed topology (Issue #342)
 
 **The shared EC2 API host is managed only by `envs/dev`.** Dev, Test,

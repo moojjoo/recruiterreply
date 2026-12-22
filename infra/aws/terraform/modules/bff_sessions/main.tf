@@ -30,7 +30,7 @@ resource "aws_kms_key" "sessions" {
     Application = var.app_name
     Environment = each.key
     Purpose     = "BFF OAuth session encryption"
-  })
+  }, module.resource_tags.by_environment[each.key])
 }
 
 resource "aws_kms_alias" "sessions" {
@@ -78,5 +78,9 @@ resource "aws_dynamodb_table" "sessions" {
     Application = var.app_name
     Environment = each.key
     Purpose     = "BFF OAuth sessions"
-  })
+  }, module.resource_tags.by_environment[each.key])
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

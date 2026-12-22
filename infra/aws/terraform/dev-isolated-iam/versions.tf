@@ -23,10 +23,14 @@ provider "aws" {
   allowed_account_ids = ["178522450316"]
 
   default_tags {
-    tags = {
+    tags = merge({
       Application = "recruiterreply"
       Environment = "dev-isolated"
       ManagedBy   = "terraform"
-    }
+    }, module.resource_tags.by_environment["dev-isolated"])
   }
+}
+
+module "resource_tags" {
+  source = "../modules/resource_tags"
 }

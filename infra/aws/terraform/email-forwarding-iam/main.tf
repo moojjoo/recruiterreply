@@ -32,6 +32,7 @@ locals {
 }
 
 resource "aws_iam_role" "email_forwarding" {
+  tags                 = module.resource_tags.by_environment[split("-", each.value)[0]]
   for_each             = local.email_forwarding_environments
   name                 = "RecruiterReply-Terraform-${each.key}"
   max_session_duration = 3600
@@ -130,4 +131,8 @@ resource "aws_iam_role_policy" "email_forwarding" {
         },
     ] : statement if each.key == "Prod"])
   })
+}
+
+module "resource_tags" {
+  source = "../modules/resource_tags"
 }

@@ -67,6 +67,7 @@ module "database" {
   count  = var.enable_rds ? 1 : 0
   source = "../../modules/database"
 
+  resource_tags           = module.resource_tags.by_environment["dev"]
   name_prefix             = local.name_prefix
   private_subnet_ids      = module.network.private_subnet_ids
   rds_security_group_id   = module.security.rds_security_group_id

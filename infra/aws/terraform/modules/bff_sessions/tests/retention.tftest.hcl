@@ -26,6 +26,15 @@ run "default_has_no_test_dependencies" {
 
 run "retain_key_without_table_or_permissions" {
   command = apply
+  assert {
+    condition = (
+      aws_kms_key.sessions["test"].tags["recruiterreply:environment-type"] == "test" &&
+      aws_kms_key.sessions["test"].tags["Environment"] == "test" &&
+      aws_dynamodb_table.sessions["prod"].tags["recruiterreply:environment-type"] == "production" &&
+      aws_dynamodb_table.sessions["dev"].tags["recruiterreply:environment-type"] == "development"
+    )
+    error_message = "The retained Test key remains Test-only while the two active tables keep distinct tags."
+  }
   variables {
     retain_test_key = true
   }

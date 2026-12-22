@@ -8,6 +8,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_role" "github_actions" {
+  tags = module.resource_tags.by_environment["shared"]
   name = "${var.name_prefix}-github-actions-role"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -118,4 +119,8 @@ resource "aws_iam_role_policy" "github_actions_deploy" {
       },
     ]
   })
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

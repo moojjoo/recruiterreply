@@ -133,3 +133,9 @@ variable "prod_viewer_request_function_arn" {
     error_message = "prod_viewer_request_function_arn must be a CloudFront Function ARN."
   }
 }
+
+variable "private_distribution_tags" {
+  description = "Legacy defaults retained only on Dev and Test distributions."
+  type        = map(string)
+  nullable    = false
+}

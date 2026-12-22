@@ -12,9 +12,9 @@ resource "aws_db_subnet_group" "this" {
   name       = "${var.name_prefix}-db-subnet-group"
   subnet_ids = var.private_subnet_ids
 
-  tags = {
+  tags = merge({
     Name = "${var.name_prefix}-db-subnet-group"
-  }
+  }, var.resource_tags)
 }
 
 resource "aws_db_instance" "this" {
@@ -39,7 +39,7 @@ resource "aws_db_instance" "this" {
   storage_encrypted            = true
   performance_insights_enabled = false
 
-  tags = {
+  tags = merge({
     Name = "${var.name_prefix}-postgres"
-  }
+  }, var.resource_tags)
 }
