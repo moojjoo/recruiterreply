@@ -1,6 +1,6 @@
 # RecruiterReply PostgreSQL schema
-Source-derived view of current main, checked 2026-12-14 (Eastern). Not a live database introspection.
-18 EF-mapped application tables and 19 declared foreign-key relationships. The two migration-only billing and AI usage tables below are outside the EF snapshot. Selected columns only.
+Source-derived view of current main, checked 2026-12-21 (Eastern). Not a live database introspection.
+19 EF-mapped application tables and 20 declared foreign-key relationships. The two migration-only billing and AI usage tables below are outside the EF snapshot. Selected columns only.
 
 ```mermaid
 erDiagram
@@ -20,6 +20,7 @@ erDiagram
     users ||..o{ opportunities : user_id
     users ||..o{ offer_comparisons : user_id
     offer_comparisons ||..o{ comparison_items : comparison_id
+    users ||..o{ support_tickets : user_id
     users ||..o{ recruiter_threads : user_id
     users ||..o{ recruiter_emails : user_id
     recruiter_threads |o..o{ recruiter_emails : thread_id_optional
@@ -59,6 +60,15 @@ erDiagram
         jsonb employment
         jsonb qualifications
     }
+    support_tickets {
+        uuid id PK
+        uuid user_id FK
+        string status
+        string outcome
+        jsonb sources
+        timestamptz created_at
+        timestamptz expires_at
+    }
     consent_audit_events {
         uuid event_id PK
         uuid consent_id "indexed; no FK"
@@ -68,11 +78,12 @@ erDiagram
 ```
 
 ## Evidence
-- [EF model](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Data/RecruiterReplyDbContext.cs)
-- [Migration snapshot](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/RecruiterReplyDbContextModelSnapshot.cs)
-- Pinned snapshot blob: 11332d078a87468afc5447e6218b69cb4cf368fe.
-- [Identity credential methods migration](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214193457_AddIdentityCredentialMethods.cs)
-- [BFF session storage](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Services/BffSessionStore.cs): DynamoDB, not PostgreSQL.
+- [EF model](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Data/RecruiterReplyDbContext.cs)
+- [Migration snapshot](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/RecruiterReplyDbContextModelSnapshot.cs)
+- Pinned snapshot blob: 5d405440b23ec3866f1c5b0484a8a22666da4213.
+- [Identity credential methods migration](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/20261214193457_AddIdentityCredentialMethods.cs)
+- [Support tickets migration](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/20261215172600_AddSupportTickets.cs)
+- [BFF session storage](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Services/BffSessionStore.cs): DynamoDB, not PostgreSQL.
 
 ## Reading the diagram
 Every modeled FK uses cascade delete. Required parent is exactly one; its children can be zero or more.
@@ -93,13 +104,14 @@ No FK connects comparison_items to opportunities or recruiter_threads to gmail_c
 - recruiter_threads(user_id, gmail_thread_id) unique.
 - recruiter_emails(user_id, gmail_message_id) unique.
 - message_analyses competitiveness_score checked between 1 and 10.
+- `support_tickets` indexes cover `(user_id, status)`, `(status, created_at)` and `expires_at`.
 
 ## Tables created by SQL migrations outside the EF snapshot
 
 | Table | Selected fields and constraints |
 | --- | --- |
-| [`stripe_billing_events`](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214200000_AddStripeBillingEvents.cs) | `stripe_event_id` is the primary key. A partial unique index on `(fact_type, object_id)` applies to paid invoices and refunds. No declared foreign keys. |
-| [`ai_usage_costs`](https://github.com/moojjoo/recruiterreply/blob/1a4a8ec94b451ee2e6afda852711a0135e0b5c92/backend/Migrations/20261214210000_AddAiUsageCosts.cs) | `id` is the primary key. Records usage and costs by model and feature; nullable `user_id` has no declared foreign key. |
+| [`stripe_billing_events`](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/20261214200000_AddStripeBillingEvents.cs) | `stripe_event_id` is the primary key. A partial unique index on `(fact_type, object_id)` applies to paid invoices and refunds. [A later migration](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/20261215180000_AddStripeBillingFeesAndTax.cs) adds nullable, nonnegative `fee_minor` and `tax_minor` columns; null means unknown, not zero. No declared foreign keys. |
+| [`ai_usage_costs`](https://github.com/moojjoo/recruiterreply/blob/f8d7c448cbb53ce09c394da42e6d1f32d0ac63da/backend/Migrations/20261214210000_AddAiUsageCosts.cs) | `id` is the primary key. Records usage and costs by model and feature; nullable `user_id` has no declared foreign key. |
 
 ## Scope caveats
 This document describes the code model, not a verified deployed database. No live schema metadata or customer rows were read.
