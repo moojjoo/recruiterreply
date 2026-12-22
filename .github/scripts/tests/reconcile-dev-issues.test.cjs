@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const reconcile = require('../reconcile-dev-issues.cjs');
-const {linkedIssues, findProject, acceptanceChecklistComplete, postMergeValidationComplete, checksPass, findVerifiedDeploymentForIssue, createAuthenticatedClient, requiredChecks} = reconcile;
+const {linkedIssues, findProject, acceptanceChecklistComplete, postMergeValidationComplete, checksPass, completionIssue, createAuthenticatedClient, requiredChecks} = reconcile;
 
 test('Project write client is authenticated separately from the read client', () => {
   class FakeClient { constructor(options) { this.options = options; } }
@@ -14,6 +14,11 @@ test('Project write client is authenticated separately from the read client', ()
 
 test('acceptance workflow keeps Actions reads on the default token', () => {
   const workflow = require('fs').readFileSync(require('path').join(__dirname, '../../workflows/reconcile-dev-acceptance.yml'), 'utf8');
+  assert.match(workflow, /workflow_run:\s+workflows: \["Authenticated Dev\/Test Playwright"\]\s+branches: \[main\]\s+types: \[completed\]/);
+  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(workflow, /github\.actor == github\.repository_owner/);
+  assert.ok(workflow.includes('ref: ${{ github.sha }}'));
+  assert.doesNotMatch(workflow, /: write|ref:.*workflow_run|pull_request_target/);
   assert.match(workflow, /github-token:\s*\$\{\{ github\.token \}\}/);
   assert.match(workflow, /createAuthenticatedClient\(github, process\.env\.PROJECTS_WRITE_TOKEN\)/);
   assert.match(workflow, /reconcile\(\{github, writeGithub, context, core\}\)/);
@@ -46,78 +51,46 @@ test('missing or ambiguous project fails closed', () => {
 });
 test('all required checks must pass on the exact PR head SHA', () => {
   const sha = 'a'.repeat(40);
-  const complete = requiredChecks.map(name => ({name, head_sha: sha, conclusion: 'success'}));
+  const complete = requiredChecks.map(name => ({name, head_sha: sha, app: {id:15368}, status:'completed', conclusion: 'success'}));
   assert.equal(checksPass(complete, sha), true);
   assert.equal(checksPass(complete.slice(1), sha), false);
   assert.equal(checksPass(complete, 'b'.repeat(40)), false);
 });
-test('acceptance-label retry resolves the matching verified Dev deployment', async () => {
-  const pulls = Symbol('pulls');
-  const runs = Symbol('runs');
-  const pr = {number: 559, merged_at: 'now', base: {ref: 'main'}, merge_commit_sha: 'c'.repeat(40), body: '## Acceptance criteria\n- [x] Complete\n\nDev-Completes: #558'};
-  const run = {id: 7, name: 'Build and Deploy to Dev', head_sha: pr.merge_commit_sha, conclusion: 'success', html_url: 'https://example/run'};
-  const github = {
-    rest: {
-      pulls: {list: pulls},
-      actions: {listWorkflowRuns: async params => {
-        assert.equal(params.workflow_id, 'build.yml');
-        assert.equal(params.head_sha, pr.merge_commit_sha);
-        return {data: {workflow_runs: [run]}};
-      }}
-    },
-    paginate: async endpoint => {
-      if (endpoint === pulls) return [pr];
-      throw new Error('Unexpected pagination endpoint');
-    }
-  };
-  const deployment = await findVerifiedDeploymentForIssue({github, owner: 'o', repo: 'r', issueNumber: 558});
-  assert.deepEqual(deployment, {pr, sha: run.head_sha, runUrl: run.html_url});
-});
-
-test('acceptance-label retry skips incomplete newer PRs and finds an eligible linked PR', async () => {
-  const pulls = Symbol('pulls');
-  const completePr = {number: 559, merged_at: 'now', base: {ref: 'main'}, merge_commit_sha: 'c'.repeat(40), body: '## Acceptance criteria\n- [x] Complete\n\nDev-Completes: #558'};
-  const incompletePr = {...completePr, number: 560, merge_commit_sha: 'd'.repeat(40), body: 'Dev-Completes: #558'};
-  const run = {id: 7, name: 'Build and Deploy to Dev', head_sha: completePr.merge_commit_sha, conclusion: 'success', html_url: 'https://example/run'};
-  const github = {
-    rest: {
-      pulls: {list: pulls},
-      actions: {listWorkflowRuns: async params => {
-        assert.equal(params.workflow_id, 'build.yml');
-        assert.equal(params.head_sha, completePr.merge_commit_sha);
-        return {data: {workflow_runs: [run]}};
-      }}
-    },
-    paginate: async endpoint => {
-      if (endpoint === pulls) return [incompletePr, completePr];
-      throw new Error('Unexpected pagination endpoint');
-    }
-  };
-  const deployment = await findVerifiedDeploymentForIssue({github, owner: 'o', repo: 'r', issueNumber: 558});
-  assert.equal(deployment.pr.number, completePr.number);
+test('only a single consistent final issue can be reconciled', () => {
+  const issue = (body, ref = 'codex/320-test') => completionIssue({body, head:{ref}}, 'o/r');
+  assert.equal(issue('Dev-Completes: #320'), 320);
+  for (const conflict of ['Refs #321', 'Dev-Completes: #321', '/execute 321', 'Closes #321', 'Refs #320']) {
+    assert.equal(issue('Dev-Completes: #320\n' + conflict), null);
+  }
+  assert.equal(issue('Dev-Completes: #320', 'fix/42-wrong'), null);
+  assert.equal(issue('~~~\nDev-Completes: #320\n~~~'), null);
+  assert.equal(issue('<!-- Dev-Completes: #320 -->'), null);
 });
 
 function harness({body = '## Acceptance criteria\n- [x] Complete\n\nDev-Completes: #320', projectItem = true, approvalLabel = true} = {}) {
   const sha = 'a'.repeat(40), headSha = 'b'.repeat(40);
   let state = 'open';
   const comments = [], updates = [], mutations = [];
-  const associated = async () => [{number: 42, merged_at: 'now', base: {ref: 'main'}, merge_commit_sha: sha, head: {sha: headSha}, body}];
-  const listChecks = async () => requiredChecks.map(name => ({name, head_sha: headSha, conclusion: 'success'}));
+  const associated = async () => [{number: 42, merged_at: '2026-12-21T00:00:00Z', base: {ref: 'main'}, merge_commit_sha: sha, head: {sha: headSha, repo:{full_name:'o/r'}, ref:'codex/320-case'}, body}];
+  const listChecks = async () => requiredChecks.map(name => ({name, head_sha: headSha, app: {id:15368}, status:'completed', conclusion: 'success'}));
   const listComments = async () => comments;
   const github = {
     rest: {
       repos: {listPullRequestsAssociatedWithCommit: associated},
+      git: {getRef: async () => ({data:{object:{sha}}})},
+      pulls: {get: async () => ({data: (await associated())[0]})},
       checks: {listForRef: listChecks},
       issues: {
         get: async () => ({data: {node_id: 'I_320', state, labels: approvalLabel ? [{name: 'dev-acceptance-verified'}] : []}}),
+        listEvents: async () => [],
         listComments,
-        createComment: async ({body: comment}) => comments.push({body: comment}),
+        createComment: async ({body: comment}) => comments.push({body: comment, user:{login:'o'}}),
         update: async args => { state = args.state; updates.push(args); }
       }
     },
-    paginate: async endpoint => endpoint === associated ? associated() : endpoint === listChecks ? listChecks() : listComments(),
+    paginate: async endpoint => endpoint === associated ? associated() : endpoint === listChecks ? listChecks() : endpoint(),
     graphql: async (query, variables) => {
-      if (query.includes('projectsV2(first: 100')) return {user: {projectsV2: {nodes: [{id: 'P_1', title: 'RecruiterReply Project', fields: {nodes: [{id: 'F_1', name: 'Status', options: [{id: 'O_1', name: 'Done'}]}]}}]}}};
+      if (query.includes('projectsV2(first: 100')) return {user: {projectsV2: {nodes: [{id: 'P_1', number: 2, title: 'RecruiterReply Project', fields: {nodes: [{id: 'F_1', name: 'Status', options: [{id: 'O_1', name: 'Done'}]}]}}]}}};
       if (query.includes('projectItems(first: 100')) return {node: {projectItems: {nodes: projectItem ? [{id: 'PI_1', project: {id: 'P_1'}}] : []}}};
       if (query.includes('updateProjectV2ItemFieldValue')) { mutations.push(variables); return {updateProjectV2ItemFieldValue: {projectV2Item: {id: variables.item}}}; }
       throw new Error('Unexpected GraphQL request');
@@ -125,17 +98,16 @@ function harness({body = '## Acceptance criteria\n- [x] Complete\n\nDev-Complete
   };
   const notices = [], warnings = [];
   const core = {notice: value => notices.push(value), warning: value => warnings.push(value)};
-  const context = {repo: {owner: 'o', repo: 'r'}, sha, ref: 'refs/heads/main', eventName: 'push', serverUrl: 'https://github.com', runId: 9};
-  return {github, core, context, comments, updates, mutations, notices, warnings, state: () => state};
+  const context = {repo: {owner: 'o', repo: 'r'}, sha, ref: 'refs/heads/main', eventName: 'workflow_run', serverUrl: 'https://github.com', runId: 9};
+  const verify = async () => ({sha, buildRunId: 9, deploymentId: 10, acceptanceRunId: 11});
+  return {verify, github, core, context, comments, updates, mutations, notices, warnings, state: () => state};
 }
 
-async function runWithEvidence(subject, verified = true) {
-  const oldToken = process.env.PROJECTS_WRITE_TOKEN, oldVerified = process.env.DEV_DEPLOYMENT_VERIFIED;
+async function runWithEvidence(subject) {
+  const oldToken = process.env.PROJECTS_WRITE_TOKEN;
   process.env.PROJECTS_WRITE_TOKEN = 'configured';
-  process.env.DEV_DEPLOYMENT_VERIFIED = verified ? 'true' : 'false';
   try { await reconcile(subject); } finally {
     if (oldToken === undefined) delete process.env.PROJECTS_WRITE_TOKEN; else process.env.PROJECTS_WRITE_TOKEN = oldToken;
-    if (oldVerified === undefined) delete process.env.DEV_DEPLOYMENT_VERIFIED; else process.env.DEV_DEPLOYMENT_VERIFIED = oldVerified;
   }
 }
 
@@ -148,13 +120,16 @@ test('verified completion closes issue, marks project Done, and is idempotent', 
   assert.equal(subject.mutations.length, 1);
   assert.equal(subject.comments.length, 1);
   assert.match(subject.comments[0].body, /actions\/runs\/9/);
+  assert.match(subject.comments[0].body, /deployment 10/);
+  assert.match(subject.comments[0].body, /actions\/runs\/11/);
 });
 test('missing trusted deployment evidence performs no writes', async () => {
   const subject = harness();
-  await runWithEvidence(subject, false);
+  subject.verify = async () => { throw new Error('missing deployment verification'); };
+  await assert.rejects(runWithEvidence(subject), /missing deployment verification/);
   assert.equal(subject.state(), 'open');
   assert.equal(subject.updates.length + subject.mutations.length + subject.comments.length, 0);
-  assert.match(subject.warnings.join(';'), /deployment verification/);
+
 });
 test('Dev completion does not require a manual approval label', async () => {
   const subject = harness({approvalLabel: false});
@@ -180,4 +155,104 @@ test('incomplete post-merge validation never closes an issue', async () => {
   assert.equal(subject.state(), 'open');
   assert.equal(subject.updates.length + subject.mutations.length + subject.comments.length, 0);
   assert.match(subject.warnings.join(';'), /post-merge validation/);
+});
+
+test('conflicting, untrusted and incomplete checks cannot close an issue', () => {
+  const sha = 'd'.repeat(40);
+  const checks = requiredChecks.map(name => ({name, head_sha: sha, app:{id:15368}, status:'completed', conclusion:'success'}));
+  assert.ok(requiredChecks.includes('PR readiness policy'));
+  for (const change of [{app:{id:1}}, {status:'queued'}, {conclusion:'failure'}]) {
+    const bad = {...checks[0], ...change};
+    assert.equal(checksPass([bad, ...checks.slice(1)], sha), false);
+    assert.equal(checksPass([...checks, bad], sha), false);
+  }
+});
+
+function retry(subject, number = 320) {
+  Object.assign(subject.context, {eventName:'issues', payload:{issue:{number}}});
+  return subject;
+}
+
+test('owner retry must target the current PR and preserve the label', async () => {
+  const other = retry(harness(), 99);
+  await runWithEvidence(other);
+  assert.equal(other.mutations.length, 0);
+  const removed = retry(harness({approvalLabel:false}));
+  await assert.rejects(runWithEvidence(removed), /retry authorization/);
+  assert.equal(removed.mutations.length, 0);
+  const current = retry(harness());
+  await runWithEvidence(current);
+  assert.equal(current.state(), 'closed');
+});
+
+test('a failed final write can be retried without duplicating the evidence comment', async () => {
+  const subject = harness();
+  const close = subject.github.rest.issues.update;
+  subject.github.rest.issues.update = async () => { throw new Error('offline'); };
+  await assert.rejects(runWithEvidence(subject), /offline/);
+  assert.equal(subject.state(), 'open');
+  assert.equal(subject.comments.length, 1);
+  subject.github.rest.issues.update = close;
+  await runWithEvidence(retry(subject));
+  assert.equal(subject.state(), 'closed');
+  assert.equal(subject.comments.length, 1);
+});
+
+test('partial project write failure leaves the issue open for a safe retry', async () => {
+  const subject = harness();
+  const original = subject.github.graphql;
+  subject.github.graphql = async (query, params) => {
+    if (query.includes('mutation')) throw new Error('project offline');
+    return original(query, params);
+  };
+  await assert.rejects(runWithEvidence(subject), /project offline/);
+  assert.equal(subject.state(), 'open');
+  assert.equal(subject.comments.length, 0);
+  subject.github.graphql = original;
+  await runWithEvidence(retry(subject));
+  assert.equal(subject.state(), 'closed');
+});
+
+test('superseded evidence, PR edits and changed issue state block writes', async () => {
+  for (const scenario of ['release', 'body', 'issue', 'checks', 'main']) {
+    const subject = harness();
+    const original = subject.verify;
+    let calls = 0;
+    subject.verify = async () => {
+      const result = await original();
+      if (++calls === 2) {
+        if (scenario === 'release') result.acceptanceRunId++;
+        if (scenario === 'body') subject.github.rest.pulls.get = async () => ({data:{body:'changed'}});
+        if (scenario === 'issue') subject.github.rest.issues.get = async () => ({data:{state:'closed'}});
+        if (scenario === 'main') subject.github.rest.git.getRef = async () => ({data:{object:{sha:'other'}}});
+        if (scenario === 'checks') subject.github.rest.checks.listForRef = async () => [];
+      }
+      return result;
+    };
+    await assert.rejects(runWithEvidence(subject), /changed|conflicting trusted/);
+    assert.equal(subject.mutations.length + subject.comments.length + subject.updates.length, 0);
+  }
+});
+
+test('do not reclose a manually reopened issue or accept a forged evidence marker', async () => {
+  const reopened = harness();
+  reopened.github.rest.issues.listEvents = async () => [{event:'reopened', created_at:'2026-12-22T00:00:00Z'}];
+  await runWithEvidence(reopened);
+  assert.equal(reopened.mutations.length, 0);
+  const forged = harness();
+  forged.comments.push({user:{login:'other'},body:'<!-- dev-reconcile:' + forged.context.sha + ':issue-320 -->'});
+  await runWithEvidence(forged);
+  assert.equal(forged.comments.length, 2);
+});
+
+test('ambiguous and partial bodies leave the issue untouched', async () => {
+  for (const line of [
+    'Dev-Completes: #320, #321', 'Dev-Completes: #320\n- Refs #321',
+    'Dev-Completes: #320\nRefs o/r#321', 'Dev-Completes: #321',
+    'Dev-Completes: #320\n## Post-merge validation\n- [x] Verified\n## Post-merge validation\n- [ ] Pending',
+  ]) {
+    const subject = harness({body:'## Acceptance criteria\n- [x] Verified\n\n' + line});
+    await runWithEvidence(subject);
+    assert.equal(subject.mutations.length, 0, line);
+  }
 });

@@ -49,7 +49,13 @@ Every new or changed user-facing feature needs an automated Playwright check aga
 - Use synthetic data only. Do not print page content, credentials or account details in failure messages.
 - If a feature cannot be checked this way, say why in the PR.
 
-The suite runs after each Dev deployment, not on the PR itself. Until it passes, the release is not reported as Dev-ready and its issues are not reconciled. Each run uses the smoke account's monthly plan allowance, so that account needs a plan that covers the number of deployments.
+The suite runs after each Dev deployment and must pass before the release is Dev-ready. Each run uses the smoke account's monthly plan allowance, so that account needs a plan that covers the number of deployments.
+
+## Dev issue completion
+
+The build dispatches authenticated acceptance, which waits for the build to finish. After acceptance succeeds, `reconcile-dev-acceptance.yml` runs on `workflow_run` and verifies the current `main` SHA, first-attempt build and acceptance runs, deployment, smoke results and matching release evidence. It checks the merged PR, required head checks and project membership before closing a single unambiguous `Dev-Completes: #<issue>` issue. Partial `Refs` links and incomplete checklists keep the issue open.
+
+Use `## Acceptance criteria` for reviewable pre-merge criteria. Add `## Post-merge validation` only for required manual tasks and include a checklist. Automation verifies CI, deployment and authenticated acceptance directly. Editing the merged PR after completing a manual task does not trigger reconciliation. The owner can apply `dev-acceptance-verified` to the linked issue to repeat the same verification while its merge commit is still the current `main` SHA. If `main` has advanced, leave the issue open for manual review. The retry never falls back to a historical deployment.
 
 ## Feature-log priority and execution queue
 
@@ -127,7 +133,7 @@ Keep the existing Dev acceptance and reconciliation workflow for changes whose a
 - Apply the `execute-dev` PR label to opt in to the existing automation; it checks successful verify, Playwright and CodeQL checks and unresolved review threads. GitHub branch protection remains authoritative.
 - A new push invalidates high-risk authorization. Reissue `/execute-dev <issue>` only after reviewing the final SHA. Use `/revoke-execute-dev <issue>` on the PR to revoke an active authorization. Labels and PR-authored files cannot grant owner authorization.
 - A Copilot reviewer is optional and must not block a solo developer's CI-gated PR merge. A failed or pending check prevents merge.
-- PRs may include a `Post-merge validation` checklist for evidence that can only exist after deployment or a protected canary merge. Those items do not bypass pre-merge checks and reviews; reconciliation must keep the linked issue open until the post-merge checklist is complete.
+- [Manual post-merge checks](#dev-issue-completion) keep the linked issue open until complete. All pre-merge checks, reviews and high-risk approvals still apply.
 - `/execute prod` requires a separate owner command and promotes the approved immutable SHA; never promote it automatically.
 - If required GitHub rules/settings cannot be verified through repository permissions, validate them in repository Settings before claiming enforcement.
 

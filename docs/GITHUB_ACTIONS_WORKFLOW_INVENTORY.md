@@ -30,7 +30,7 @@ All 21 repository workflow files have an active purpose. No workflow file met th
 | `private-environment-lockdown.yml` | Push, pull request, manual dispatch | Retain | Private environment guard |
 | `promote-prod.yml` | Manual dispatch | Retain | Explicit Dev → Production promotion boundary; gated on exact-release Dev acceptance (#800) |
 | `promote.yml` | Reusable workflow caller | Retain | Called by Dev and Production promotion paths |
-| `reconcile-dev-acceptance.yml` | Issue label event | Retain | Explicit retry path for verified Dev acceptance |
+| `reconcile-dev-acceptance.yml` | Authenticated Playwright `workflow_run` completion on `main`, owner issue label | Retain | Verifies successful exact-release acceptance for current `main` before closing eligible issues. Owner retries use the same checks. |
 | `rollback-prod.yml` | Manual dispatch | Retain | Guarded application rollback path |
 | `terraform-readonly-audit.yml` | Manual dispatch | Retain | Protected read-only Terraform audit |
 | `terraform-readonly-dev-app-pool.yml` | Manual dispatch | Retain | Protected read-only Dev Cognito app pool plan (#709) |
