@@ -2,7 +2,7 @@
 
 This runbook prepares the #933 rehearsal under #653. It does not approve anything. Promotion, any migration, and the rollback and return window each need their own explicit approval from the repository owner, recorded in #653 before the matching step starts.
 
-Use only the existing protected workflows: `check-dev-production-candidate.yml`, `promote-prod.yml` and `rollback-prod.yml` (both call `promote.yml`). This runbook proposes no workflow changes.
+Use only the existing protected workflows: `check-dev-production-candidate.yml`, `promote-prod.yml` and `rollback-prod.yml` (both call `promote.yml`).
 
 ## 1. Inventory (read-only, 2026-12-19 16:35 UTC)
 
@@ -189,10 +189,20 @@ These are conservative defaults until the owner confirms or changes them in #653
   - `record-target-deployment` fails.
   - Something unexpected changes on Dev.
   - Return verification fails. This also stops publication of v1.0.0.
-- **Partial failure at any step:** stop and compare the actual S3 frontend, running backend digest, database state and deployment records. A failed run may already have changed files or containers while GitHub still lists the previous SHA as current. The rollback workflow refuses that target. If mixed, ineligible or uncertain, escalate to the owner for separately approved recovery. Never bypass the gate or assume the previous build is running.
+- **Partial failure at any step:** stop and compare the actual S3 frontend, running backend digest, database state and deployment records. A failed run may already have changed files or containers while GitHub still lists the previous SHA as current. Ordinary rollback refuses that target. For a failed step 2, check the separate #963 path below. Escalate any other failure or uncertainty to the owner. Never bypass the gate or assume the previous build is running.
 - **If P1 fails:** roll back (step 3) only if the rollback is already approved. Otherwise stop, and the owner decides.
 - **If P3 fails:** stay on, or roll back to, `1a4a8ec`. Database recovery follows #932/#586 under a separate approval.
 - **Recovery owner:** the repository owner. That person approves each Production step, decides the go/no-go, and decides any database recovery.
+
+### Partial promotion recovery (#963)
+
+Use this path only after a failed step 2 leaves the application mixed or unhealthy. Stop the rehearsal and keep the change freeze in place. Ordinary rollback and return still use steps 3 and 4 after a successful promotion.
+
+1. Record the actual frontend, backend, database and deployment state in #653. An attempted S3 sync can partially delete or replace files even if it fails. Verify schema compatibility, effective auto-migration settings, prior artifacts and image digests again. If the database state is unsafe or unclear, stop and escalate under #932.
+2. Require the latest Production promotion on unchanged `main` to be a failed first attempt. Its deployment job must have failed within 24 hours, during or after the frontend sync and before the release manifest upload. The two newest `prod` deployments must be that failed job and the preceding successful promotion with its unexpired manifest. A cancelled or rerun promotion, discovery-only failure, intervening deployment, prior rollback or ambiguous evidence is ineligible.
+3. Obtain separate explicit owner approval in #653 for that failed run ID and the full healthy target SHA. Dispatch `rollback-prod.yml` once from `main` with `failed_run_id` set to the numeric promotion run ID, `target_sha` set to the previous verified 40-character SHA, and `confirmation` exactly `RECOVER:<failed_run_id>:<target_sha>`.
+4. Validation runs before the protected job waits for approval and the shared-host lock. Before approving the `prod` job, verify the freeze still holds, no competing operation is queued or running, and the evidence remains current. Account for the pending recovery job's own deployment record. Reject the request if anything changed. Never rerun jobs or work around refused validation.
+5. Confirm forced application redeployment with database migration skipped, successful `record-target-deployment` and all P2 checks. Record the decision, failed and recovery runs, elapsed time and final state in #653. Leave the candidate on hold. A fresh promotion requires fresh approval. Never restore or downgrade the database through this path.
 
 ## 7. Evidence to record in #653
 
