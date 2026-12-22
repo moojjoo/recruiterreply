@@ -223,12 +223,23 @@ public sealed class StripeBillingLedgerPostgresTests
         failing.Setup(c => c.RequestAsync<StripeList<InvoicePayment>>(
                 It.IsAny<HttpMethod>(), It.IsAny<string>(), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new StripeException("rate limited"));
+        var balance = new BalanceTransaction { Id = $"txn_{s}", Currency = "usd", Fee = 100 };
         var working = new Mock<IStripeClient>();
+        working.Setup(c => c.RequestAsync<BalanceTransaction>(
+                HttpMethod.Get, It.Is<string>(p => p.EndsWith("/" + balance.Id)), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(balance);
         working.Setup(c => c.RequestAsync<StripeList<InvoicePayment>>(
                 HttpMethod.Get, It.Is<string>(p => p.Contains("invoice_payments")), It.IsAny<BaseOptions>(), It.IsAny<RequestOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StripeList<InvoicePayment>
             {
-                Data = [new InvoicePayment { Payment = new InvoicePaymentPayment { Charge = new Charge { BalanceTransaction = new BalanceTransaction { Fee = 100 } } } }],
+                Data = [new InvoicePayment
+                {
+                    Id = $"inpay_{s}",
+                    Payment = new InvoicePaymentPayment
+                    {
+                        PaymentIntent = new PaymentIntent { LatestCharge = new Charge { BalanceTransactionId = balance.Id } }
+                    }
+                }],
             });
         var t0 = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
         var taxed = InvoicePaid($"evt_{s}_a", s, t0).Replace("\"currency\": \"usd\",", "\"currency\": \"usd\", \"total_taxes\": [{ \"amount\": 150 }],");
@@ -240,10 +251,20 @@ public sealed class StripeBillingLedgerPostgresTests
             Assert.Null(first.FeeMinor);
             Assert.Equal(150, first.TaxMinor);
 
-            await DeliverAsync(options, taxed.Replace($"evt_{s}_a", $"evt_{s}_b"), working.Object);
+            await DeliverAsync(options, taxed, working.Object);
             var enriched = Assert.Single(await RowsAsync(db, s));
             Assert.Equal(100, enriched.FeeMinor);
             Assert.Equal(150, enriched.TaxMinor);
+
+            // A second event for the same invoice must not overwrite known values or add revenue.
+            balance.Fee = 200;
+            await DeliverAsync(options, taxed.Replace($"evt_{s}_a", $"evt_{s}_b").Replace("150 }", "300 }"), working.Object);
+            var retained = Assert.Single(await RowsAsync(db, s));
+            Assert.Equal(enriched, retained);
+            var invoiceId = $"in_{s}";
+            var paid = await db.Database.SqlQuery<long>(
+                $"SELECT amount_paid AS \"Value\" FROM stripe_paid_invoices WHERE stripe_invoice_id = {invoiceId}").SingleAsync();
+            Assert.Equal(2400, paid);
         }
         finally
         {

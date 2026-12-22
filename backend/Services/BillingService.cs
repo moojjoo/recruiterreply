@@ -327,7 +327,7 @@ public class BillingService : IBillingService
         try
         {
             if (fact.FactType == StripeBillingFactTypes.InvoicePaid && fact.FeeMinor is null)
-                return fact with { FeeMinor = await GetInvoiceFeeAsync(fact.ObjectId, cancellationToken) };
+                return fact with { FeeMinor = await GetInvoiceFeeAsync(fact.ObjectId, fact.Currency, cancellationToken) };
             if (fact.FactType == StripeBillingFactTypes.Refund && fact.SubscriptionId is null && !string.IsNullOrWhiteSpace(refundPaymentIntentId))
                 return fact with { SubscriptionId = await GetSubscriptionForPaymentIntentAsync(refundPaymentIntentId, cancellationToken) };
         }
@@ -338,26 +338,54 @@ public class BillingService : IBillingService
         return fact;
     }
 
-    private async Task<long?> GetInvoiceFeeAsync(string invoiceId, CancellationToken cancellationToken)
+    private async Task<long?> GetInvoiceFeeAsync(string invoiceId, string? currency, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(currency)) return null;
         var service = _stripeClient is null ? new InvoicePaymentService() : new InvoicePaymentService(_stripeClient);
-        var payments = await service.ListAsync(new InvoicePaymentListOptions
-        {
-            Invoice = invoiceId,
-            Status = "paid",
-            Expand = ["data.payment.payment_intent.latest_charge.balance_transaction", "data.payment.charge.balance_transaction"],
-        }, cancellationToken: cancellationToken);
-        if (payments?.Data is not { Count: > 0 }) return null;
-
+        var balances = _stripeClient is null ? new BalanceTransactionService() : new BalanceTransactionService(_stripeClient);
+        var seenPayments = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
         long total = 0;
-        foreach (var payment in payments.Data)
+        while (true)
         {
-            var charge = payment.Payment?.Charge ?? payment.Payment?.PaymentIntent?.LatestCharge;
-            var fee = charge?.BalanceTransaction?.Fee;
-            if (fee is null) return null;
-            total += fee.Value;
+            var payments = await service.ListAsync(new InvoicePaymentListOptions
+            {
+                Invoice = invoiceId,
+                Status = "paid",
+                Limit = 100,
+                StartingAfter = cursor,
+                // Stripe limits list expansions to four levels, including "data".
+                Expand = ["data.payment.payment_intent.latest_charge", "data.payment.charge.balance_transaction"],
+            }, cancellationToken: cancellationToken);
+            if (payments?.Data is not { Count: > 0 }) return null;
+
+            foreach (var payment in payments.Data)
+            {
+                if (string.IsNullOrWhiteSpace(payment.Id) || !seenPayments.Add(payment.Id)) return null;
+                var charge = payment.Payment?.Charge ?? payment.Payment?.PaymentIntent?.LatestCharge;
+                var balance = charge?.BalanceTransaction;
+                if (balance is null)
+                {
+                    var id = charge?.BalanceTransactionId;
+                    if (id is null || !id.StartsWith("txn_", StringComparison.Ordinal) || id.Length == 4
+                        || !id.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
+                    balance = await balances.GetAsync(id, cancellationToken: cancellationToken);
+                    if (balance?.Id != id) return null;
+                }
+
+                // The SDK's non-nullable Fee defaults to zero even if a response omits it.
+                if (balance.RawJObject is { } raw && raw["fee"]?.Type != Newtonsoft.Json.Linq.JTokenType.Integer)
+                    return null;
+                // The report groups fees by invoice currency. Stripe may settle in another currency.
+                if (balance.Fee < 0 || !string.Equals(balance.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                total = checked(total + balance.Fee);
+            }
+
+            if (!payments.HasMore) return total;
+            cursor = payments.Data[^1].Id;
+            if (string.IsNullOrWhiteSpace(cursor)) return null;
         }
-        return total;
     }
 
     private async Task<string?> GetSubscriptionForPaymentIntentAsync(string paymentIntentId, CancellationToken cancellationToken)
