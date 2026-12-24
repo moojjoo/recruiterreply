@@ -71,7 +71,7 @@ jobs:
           echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | sha256sum -c -
           tar -xzf age.tar.gz age/age
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           aws-region: us-east-1
           allowed-account-ids: '178522450316'
