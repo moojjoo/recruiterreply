@@ -74,6 +74,7 @@ variable "ses_source_arn" {
 }
 
 resource "aws_cognito_user_pool" "testers" {
+  tags                     = module.resource_tags.by_environment[var.environment]
   name                     = "recruiterreply-${var.environment}-testers"
   deletion_protection      = "ACTIVE"
   username_attributes      = ["email"]
@@ -202,4 +203,8 @@ output "application_managed_login_distribution" {
     domain_name = aws_cognito_user_pool_domain.application_managed[0].cloudfront_distribution
     zone_id     = aws_cognito_user_pool_domain.application_managed[0].cloudfront_distribution_zone_id
   }
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

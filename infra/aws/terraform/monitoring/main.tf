@@ -1,10 +1,10 @@
 locals {
   name_prefix = "recruiterreply-monitoring"
-  tags = {
+  tags = merge({
     Application = "recruiterreply"
     ManagedBy   = "terraform"
     Scope       = "monitoring"
-  }
+  }, module.resource_tags.by_environment["shared"])
 }
 
 resource "aws_sns_topic" "alerts" {
@@ -81,4 +81,8 @@ resource "aws_cloudwatch_metric_alarm" "disk" {
   treat_missing_data  = "missing"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   tags                = local.tags
+}
+
+module "resource_tags" {
+  source = "../modules/resource_tags"
 }

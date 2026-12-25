@@ -90,6 +90,7 @@ variable "prod_cloudfront_domain_name" {
 }
 
 resource "aws_route53_zone" "root" {
+  tags = module.resource_tags.by_environment["shared"]
   name = var.domain_name
 }
 
@@ -203,6 +204,7 @@ removed {
 }
 
 resource "aws_acm_certificate" "prod_frontend" {
+  tags     = module.resource_tags.by_environment["prod"]
   count    = 1
   provider = aws.use1
 
@@ -217,6 +219,7 @@ resource "aws_acm_certificate" "prod_frontend" {
 }
 
 resource "aws_cloudfront_function" "prod_frontend_router" {
+  tags    = module.resource_tags.by_environment["prod"]
   count   = 1
   name    = "recruiterreply-prod-route53-router"
   runtime = "cloudfront-js-2.0"
@@ -313,4 +316,8 @@ output "prod_cloudfront_domain_name" {
 output "prod_acm_certificate_arn" {
   description = "ACM certificate ARN attached to production CloudFront distribution."
   value       = aws_acm_certificate_validation.prod_frontend[0].certificate_arn
+}
+
+module "resource_tags" {
+  source = "../terraform/modules/resource_tags"
 }

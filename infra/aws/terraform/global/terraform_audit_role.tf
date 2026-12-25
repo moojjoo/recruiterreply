@@ -21,6 +21,7 @@ data "aws_iam_policy_document" "terraform_audit_assume" {
 }
 
 resource "aws_iam_role" "terraform_audit" {
+  tags                 = module.resource_tags.by_environment["shared"]
   name                 = "${var.app_name}-terraform-audit-role"
   assume_role_policy   = data.aws_iam_policy_document.terraform_audit_assume.json
   max_session_duration = 3600

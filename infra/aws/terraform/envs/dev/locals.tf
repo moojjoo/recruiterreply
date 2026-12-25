@@ -7,7 +7,9 @@ locals {
       Environment = var.environment
       ManagedBy   = "terraform"
     },
-    var.tags
+    var.tags,
+    # This root owns the shared network and host for Dev and Production.
+    module.resource_tags.by_environment["shared"]
   )
 
   ec2_user_data = <<-EOT
@@ -26,4 +28,8 @@ locals {
     mkdir -p /home/ubuntu/recruiterreply
     chown -R ubuntu:ubuntu /home/ubuntu/recruiterreply
   EOT
+}
+
+module "resource_tags" {
+  source = "../../modules/resource_tags"
 }

@@ -10,6 +10,14 @@ run "environment_and_write_isolation" {
   command = plan
 
   assert {
+    condition = alltrue([
+      for name, label in { Dev = "development", Test = "test", Prod = "production", ProdPlan = "production" } :
+      aws_iam_role.email_forwarding[name].tags["recruiterreply:environment-type"] == label
+    ])
+    error_message = "Both Production roles must be identified as production, including the read-only planner."
+  }
+
+  assert {
     condition = alltrue([for name, role in aws_iam_role.email_forwarding :
       jsondecode(role.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com" &&
       jsondecode(role.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == ["repo:moojjoo/recruiterreply:environment:terraform-email-${local.email_forwarding_environments[name]}"]

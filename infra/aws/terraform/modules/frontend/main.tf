@@ -1,4 +1,17 @@
+terraform {
+  required_providers {
+    aws = {
+      source                = "hashicorp/aws"
+      configuration_aliases = [aws.distribution]
+    }
+  }
+}
+
 data "aws_region" "current" {}
+
+data "aws_default_tags" "distribution" {
+  provider = aws.distribution
+}
 
 locals {
   buckets = var.create_buckets ? var.frontend_bucket_names : {}
@@ -68,10 +81,10 @@ resource "aws_s3_bucket" "this" {
 
   bucket = each.value
 
-  tags = {
+  tags = merge({
     Name        = each.value
     BucketLabel = each.key
-  }
+  }, module.resource_tags.by_environment[each.key])
 }
 
 resource "aws_s3_bucket_ownership_controls" "this" {
@@ -135,6 +148,7 @@ data "aws_route53_zone" "prod" {
 }
 
 resource "aws_acm_certificate" "prod_frontend" {
+  tags  = module.resource_tags.by_environment["prod"]
   count = local.manages_prod ? 1 : 0
 
   domain_name               = var.cloudfront_aliases["prod"]
@@ -173,6 +187,7 @@ resource "aws_acm_certificate_validation" "prod_frontend" {
 # Route known SPA paths before S3 is queried and leave unknown paths to the
 # origin error mapping so they become real 404 responses instead of soft 404s.
 resource "aws_cloudfront_function" "spa_router" {
+  tags     = module.resource_tags.by_environment[each.key]
   for_each = local.buckets
   name     = "recruiterreply-${each.key}-spa-router"
   runtime  = "cloudfront-js-2.0"
@@ -233,6 +248,7 @@ resource "aws_cloudfront_function" "spa_router" {
 # Dev/Test use the CloudFront Free plan, which does not support custom response
 # headers policies. Keep robots.txt restrictive and verify live responses.
 resource "aws_cloudfront_function" "noindex" {
+  tags     = module.resource_tags.by_environment[each.key]
   for_each = { for key, name in local.buckets : key => name if contains(["dev", "test"], key) }
   name     = "recruiterreply-${each.key}-noindex"
   runtime  = "cloudfront-js-2.0"
@@ -278,9 +294,15 @@ resource "aws_cloudfront_response_headers_policy" "prod_security" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
+  provider = aws.distribution
   for_each = local.buckets
+  tags     = merge(each.key == "prod" ? {} : var.private_distribution_tags, module.resource_tags.by_environment[each.key])
 
   lifecycle {
+    precondition {
+      condition     = try(length(data.aws_default_tags.distribution.tags), 0) == 0
+      error_message = "Remove inherited AWS provider tags before planning the explicitly tagged distributions."
+    }
     precondition {
       condition     = each.key != "prod" || var.prod_viewer_certificate_arn != null
       error_message = "Supply the reviewed Production viewer certificate through the private audit inputs."
@@ -514,4 +536,8 @@ check "private_dev_api_prerequisites" {
     )
     error_message = "Dev API routing requires the explicitly enabled Dev distribution and its reviewed private edge function association."
   }
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

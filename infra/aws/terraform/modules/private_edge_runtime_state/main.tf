@@ -29,10 +29,10 @@ resource "aws_secretsmanager_secret" "signing_keys" {
     prevent_destroy = true
   }
 
-  tags = {
+  tags = merge({
     Environment = var.environment
     Purpose     = "private-edge-auth-signing"
-  }
+  }, module.resource_tags.by_environment[var.environment])
 }
 
 # Deliberately no aws_secretsmanager_secret_version resource: signing-key values
@@ -57,10 +57,10 @@ resource "aws_dynamodb_table" "oauth_replay" {
     enabled = true
   }
 
-  tags = {
+  tags = merge({
     Environment = var.environment
     Purpose     = "private-edge-oauth-replay"
-  }
+  }, module.resource_tags.by_environment[var.environment])
 }
 
 output "signing_key_secret_arn" {
@@ -74,4 +74,8 @@ output "replay_table_arn" {
 
 output "replay_table_name" {
   value = aws_dynamodb_table.oauth_replay.name
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

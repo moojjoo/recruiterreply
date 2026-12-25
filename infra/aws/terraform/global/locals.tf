@@ -8,3 +8,7 @@ locals {
     var.tags
   )
 }
+
+module "resource_tags" {
+  source = "../modules/resource_tags"
+}

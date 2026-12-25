@@ -9,7 +9,7 @@ resource "aws_cloudwatch_log_group" "backend" {
   name              = "/recruiterreply/${each.key}/backend"
   retention_in_days = each.value
   skip_destroy      = true
-  tags              = merge(local.tags, { Environment = each.key })
+  tags              = merge(local.tags, { Environment = each.key }, module.resource_tags.by_environment[each.key])
 }
 
 resource "aws_cloudwatch_log_metric_filter" "unhandled_errors" {
@@ -40,7 +40,7 @@ resource "aws_cloudwatch_metric_alarm" "unhandled_errors" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
   ok_actions          = local.alarm_actions
-  tags                = merge(local.tags, { Environment = each.key })
+  tags                = merge(local.tags, { Environment = each.key }, module.resource_tags.by_environment[each.key])
 }
 
 # A silent log group looks healthy to the error alarm above, so alert when an
@@ -61,13 +61,13 @@ resource "aws_cloudwatch_metric_alarm" "log_delivery" {
   treat_missing_data  = "breaching"
   alarm_actions       = local.alarm_actions
   ok_actions          = local.alarm_actions
-  tags                = merge(local.tags, { Environment = each.key })
+  tags                = merge(local.tags, { Environment = each.key }, module.resource_tags.by_environment[each.key])
 }
 
 resource "aws_sns_topic" "alerts" {
   count = var.alert_email == null ? 0 : 1
   name  = "${var.app_name}-backend-alerts"
-  tags  = local.tags
+  tags  = merge(local.tags, module.resource_tags.by_environment["shared"])
 }
 
 resource "aws_sns_topic_subscription" "alert_email" {
@@ -75,4 +75,8 @@ resource "aws_sns_topic_subscription" "alert_email" {
   topic_arn = aws_sns_topic.alerts[0].arn
   protocol  = "email"
   endpoint  = var.alert_email
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }

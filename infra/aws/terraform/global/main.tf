@@ -1,6 +1,7 @@
 data "aws_caller_identity" "current" {}
 
 resource "aws_budgets_budget" "cloudwatch_observability" {
+  tags         = module.resource_tags.by_environment["shared"]
   name         = "${var.app_name}-cloudwatch-observability"
   budget_type  = "COST"
   limit_amount = "10"
@@ -62,7 +63,7 @@ module "application_identity" {
   passwordless_email_otp_enabled = contains(
     var.application_passwordless_email_otp_environments, each.key
   )
-  tags = var.tags
+  tags = merge(var.tags, module.resource_tags.by_environment[each.key])
 }
 
 module "cognito_bff" {
@@ -121,6 +122,11 @@ module "github_oidc" {
 # split into envs/dev and envs/prod.
 module "frontend" {
   source = "../modules/frontend"
+  providers = {
+    aws              = aws
+    aws.distribution = aws.distribution
+  }
+  private_distribution_tags = local.common_tags
 
   create_buckets        = var.create_frontend_buckets
   frontend_bucket_names = var.frontend_bucket_names
@@ -161,11 +167,11 @@ resource "aws_s3_bucket" "postgres_backups" {
     prevent_destroy = true
   }
 
-  tags = {
+  tags = merge({
     Name        = "${var.app_name}-postgres-backups"
     Application = var.app_name
     Purpose     = "PostgreSQL backups"
-  }
+  }, module.resource_tags.by_environment["shared"])
 }
 
 resource "aws_s3_bucket_ownership_controls" "postgres_backups" {

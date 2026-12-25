@@ -56,6 +56,7 @@ data "aws_iam_policy_document" "assume_role" {
 }
 
 resource "aws_iam_role" "edge" {
+  tags               = module.resource_tags.by_environment[var.environment]
   name               = "${var.name_prefix}-${var.environment}-private-edge"
   assume_role_policy = data.aws_iam_policy_document.assume_role.json
 }
@@ -117,10 +118,10 @@ resource "aws_lambda_function" "edge" {
     prevent_destroy = true
   }
 
-  tags = {
+  tags = merge({
     Environment = var.environment
     Purpose     = "private-edge-auth"
-  }
+  }, module.resource_tags.by_environment[var.environment])
 }
 
 output "qualified_arn" {
@@ -130,4 +131,8 @@ output "qualified_arn" {
 
 output "version" {
   value = aws_lambda_function.edge.version
+}
+
+module "resource_tags" {
+  source = "../resource_tags"
 }
